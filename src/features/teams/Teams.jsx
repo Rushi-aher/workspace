@@ -12,6 +12,7 @@ import {
   CalendarDays,
   CheckCircle2,
   X,
+  Mail,
 } from 'lucide-react'
 
 import { supabase } from '../../lib/supabaseClient'
@@ -19,9 +20,14 @@ import { supabase } from '../../lib/supabaseClient'
 function Teams() {
   const [workspace, setWorkspace] = useState(null)
   const [members, setMembers] = useState([])
-  const [isOwner, setIsOwner] = useState(false)
 
+  // Owner AND admin can manage members
+  const [canManageMembers, setCanManageMembers] = useState(false)
+
+  // Add member search
+  const [searchType, setSearchType] = useState('memberId')
   const [memberCode, setMemberCode] = useState('')
+  const [memberEmail, setMemberEmail] = useState('')
   const [searchResult, setSearchResult] = useState(null)
   const [memberFilter, setMemberFilter] = useState('')
 
@@ -30,6 +36,9 @@ function Teams() {
   const [searching, setSearching] = useState(false)
   const [adding, setAdding] = useState(false)
   const [removingUserId, setRemovingUserId] = useState(null)
+
+  const [showAddMemberModal, setShowAddMemberModal] =
+    useState(false)
 
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
@@ -59,7 +68,6 @@ function Teams() {
     })
   }
 
-  // Load members from the workspace selected in the sidebar.
   async function loadWorkspaceMembers(showRefresh = false) {
     if (showRefresh) {
       setRefreshing(true)
@@ -68,7 +76,7 @@ function Teams() {
     }
 
     setError('')
-    setIsOwner(false)
+    setCanManageMembers(false)
     setWorkspace(null)
     setMembers([])
 
@@ -84,7 +92,6 @@ function Teams() {
         throw new Error('Please log in to view workspace members.')
       }
 
-      // Get all workspaces the current user belongs to.
       const { data: memberships, error: membershipError } =
         await supabase
           .from('workspace_members')
@@ -99,7 +106,6 @@ function Teams() {
         throw new Error('You have not joined a workspace yet.')
       }
 
-      // Read the workspace selected in the sidebar.
       let selectedWorkspaceId =
         localStorage.getItem('selectedWorkspaceId')
 
@@ -107,7 +113,6 @@ function Teams() {
         (item) => item.workspace_id === selectedWorkspaceId
       )
 
-      // Use the first workspace if none is selected.
       if (!currentMembership) {
         currentMembership = memberships[0]
         selectedWorkspaceId = currentMembership.workspace_id
@@ -118,7 +123,6 @@ function Teams() {
         )
       }
 
-      // Load the selected workspace.
       const { data: workspaceData, error: workspaceError } =
         await supabase
           .from('workspaces')
@@ -130,14 +134,12 @@ function Teams() {
 
       setWorkspace(workspaceData)
 
-      // Confirm that the current user is the actual workspace owner.
-      const ownerStatus =
-        currentMembership.role === 'owner' &&
-        workspaceData.created_by === user.id
+      const canManage =
+        currentMembership.role === 'owner' ||
+        currentMembership.role === 'admin'
 
-      setIsOwner(ownerStatus)
+      setCanManageMembers(canManage)
 
-      // Fetch members from this workspace only.
       const { data: membershipData, error: membersError } =
         await supabase
           .from('workspace_members')
@@ -156,7 +158,6 @@ function Teams() {
         return
       }
 
-      // Retrieve member profile details.
       const { data: profiles, error: profilesError } =
         await supabase
           .from('profiles')
@@ -188,16 +189,19 @@ function Teams() {
     }
   }
 
-  // Load members when the page opens or the selected workspace changes.
   useEffect(() => {
     loadWorkspaceMembers()
 
     const handleWorkspaceChange = () => {
       setSearchResult(null)
       setMemberCode('')
+      setMemberEmail('')
       setMessage('')
       setError('')
       setMemberFilter('')
+      setSearchType('memberId')
+      setShowAddMemberModal(false)
+
       loadWorkspaceMembers()
     }
 
@@ -214,7 +218,6 @@ function Teams() {
     }
   }, [])
 
-  // Filter members by name, Member ID, or role.
   const filteredMembers = useMemo(() => {
     const searchText = memberFilter.trim().toLowerCase()
 
@@ -233,7 +236,39 @@ function Teams() {
     })
   }, [members, memberFilter])
 
-  // Search for a registered user using their Member ID.
+  function openAddMemberModal() {
+    setSearchType('memberId')
+    setMemberCode('')
+    setMemberEmail('')
+    setSearchResult(null)
+    setError('')
+    setMessage('')
+    setShowAddMemberModal(true)
+  }
+
+  function closeAddMemberModal() {
+    if (adding || searching) return
+
+    setShowAddMemberModal(false)
+    setMemberCode('')
+    setMemberEmail('')
+    setSearchResult(null)
+    setError('')
+    setMessage('')
+    setSearchType('memberId')
+  }
+
+  function handleSearchTypeChange(type) {
+    if (searching || adding) return
+
+    setSearchType(type)
+    setMemberCode('')
+    setMemberEmail('')
+    setSearchResult(null)
+    setError('')
+    setMessage('')
+  }
+
   async function handleSearch(event) {
     event.preventDefault()
 
@@ -241,33 +276,95 @@ function Teams() {
     setMessage('')
     setSearchResult(null)
 
-    if (!isOwner) {
-      setError('Only the workspace owner can add members.')
+    if (!canManageMembers) {
+      setError('Only workspace owners and admins can add members.')
       return
     }
 
-    const code = memberCode.trim().toUpperCase()
+    if (!workspace) {
+      setError('Workspace information is unavailable.')
+      return
+    }
 
-    if (!code) {
-      setError('Please enter a Member ID.')
+    if (searchType === 'memberId') {
+      const code = memberCode.trim().toUpperCase()
+
+      if (!code) {
+        setError('Please enter a Member ID.')
+        return
+      }
+
+      setSearching(true)
+
+      try {
+        const { data: profile, error: searchError } =
+          await supabase
+            .from('profiles')
+            .select('id, full_name, member_code')
+            .eq('member_code', code)
+            .maybeSingle()
+
+        if (searchError) throw searchError
+
+        if (!profile) {
+          setMessage(
+            'No registered user was found with that Member ID.'
+          )
+          return
+        }
+
+        const alreadyMember = members.some(
+          (member) => member.user_id === profile.id
+        )
+
+        if (alreadyMember) {
+          setMessage(
+            'This person is already a member of your workspace.'
+          )
+          return
+        }
+
+        setSearchResult({
+          ...profile,
+          email: null,
+        })
+      } catch (err) {
+        setError(
+          err.message || 'Could not search for this Member ID.'
+        )
+      } finally {
+        setSearching(false)
+      }
+
+      return
+    }
+
+    const email = memberEmail.trim().toLowerCase()
+
+    if (!email) {
+      setError('Please enter an email address.')
       return
     }
 
     setSearching(true)
 
     try {
-      const { data: profile, error: searchError } =
-        await supabase
-          .from('profiles')
-          .select('id, full_name, member_code')
-          .eq('member_code', code)
-          .maybeSingle()
+      const { data, error: searchError } =
+        await supabase.rpc(
+          'search_workspace_user_by_email',
+          {
+            p_workspace_id: workspace.id,
+            p_email: email,
+          }
+        )
 
       if (searchError) throw searchError
 
+      const profile = data?.[0]
+
       if (!profile) {
         setMessage(
-          'No registered user was found with that Member ID.'
+          'No registered user was found with that email address.'
         )
         return
       }
@@ -286,17 +383,17 @@ function Teams() {
       setSearchResult(profile)
     } catch (err) {
       setError(
-        err.message || 'Could not search for this Member ID.'
+        err.message ||
+          'Could not search for this email address.'
       )
     } finally {
       setSearching(false)
     }
   }
 
-  // Add a user to the currently selected workspace.
   async function handleAddMember() {
-    if (!isOwner) {
-      setError('Only the workspace owner can add members.')
+    if (!canManageMembers) {
+      setError('Only workspace owners and admins can add members.')
       return
     }
 
@@ -319,9 +416,12 @@ function Teams() {
 
       setSearchResult(null)
       setMemberCode('')
-      setMessage('Member added successfully.')
+      setMemberEmail('')
 
       await loadWorkspaceMembers(true)
+
+      setShowAddMemberModal(false)
+      setMessage('Member added successfully.')
     } catch (err) {
       setError(
         err.message ||
@@ -332,16 +432,16 @@ function Teams() {
     }
   }
 
-  // Remove a regular member from the current workspace.
   async function handleRemoveMember(member) {
-    if (!isOwner) {
-      setError('Only the workspace owner can remove members.')
+    if (!canManageMembers) {
+      setError(
+        'Only workspace owners and admins can remove members.'
+      )
       return
     }
 
     if (!workspace) return
 
-    // Protect owner and admin accounts from removal here.
     if (member.role !== 'member') {
       setError('Only regular members can be removed.')
       return
@@ -361,7 +461,6 @@ function Teams() {
     setMessage('')
 
     try {
-      // The workspace_id ensures removal happens only in this workspace.
       const { error: deleteError } = await supabase
         .from('workspace_members')
         .delete()
@@ -394,7 +493,7 @@ function Teams() {
 
   return (
     <div className="space-y-6">
-      {/* Page heading and refresh button. */}
+      {/* Page heading and actions */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3">
           <div className="rounded-xl bg-blue-100 p-3 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
@@ -412,20 +511,35 @@ function Teams() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => loadWorkspaceMembers(true)}
-          disabled={refreshing}
-          className="inline-flex items-center justify-center gap-2 self-start rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800 sm:self-auto"
-        >
-          <RefreshCw
-            className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`}
-          />
-          Refresh
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          {/* Add Member button */}
+          <button
+            type="button"
+            onClick={openAddMemberModal}
+            className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+          >
+            <UserPlus className="h-4 w-4" />
+            Add Member
+          </button>
+
+          {/* Refresh button */}
+          <button
+            type="button"
+            onClick={() => loadWorkspaceMembers(true)}
+            disabled={refreshing}
+            className="inline-flex items-center justify-center gap-2 rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800"
+          >
+            <RefreshCw
+              className={`h-4 w-4 ${
+                refreshing ? 'animate-spin' : ''
+              }`}
+            />
+            Refresh
+          </button>
+        </div>
       </div>
 
-      {/* Page-level errors. */}
+      {/* Page-level errors */}
       {error && !workspace && (
         <div className="flex items-start gap-3 rounded-xl border border-red-200 bg-red-50 p-4 text-sm text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300">
           <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
@@ -437,98 +551,7 @@ function Teams() {
         </div>
       )}
 
-      {/* Only the owner can add members. */}
-      {isOwner && (
-        <section className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
-          <div className="flex items-start gap-3">
-            <div className="rounded-lg bg-blue-100 p-2 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
-              <UserPlus className="h-5 w-5" />
-            </div>
-
-            <div>
-              <h2 className="font-semibold text-slate-800 dark:text-white">
-                Add a workspace member
-              </h2>
-
-              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                Find a registered user using their unique Member ID.
-              </p>
-            </div>
-          </div>
-
-          <form
-            onSubmit={handleSearch}
-            className="mt-4 flex flex-col gap-3 sm:flex-row"
-          >
-            <div className="relative flex-1">
-              <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-
-              <input
-                type="text"
-                value={memberCode}
-                onChange={(event) => {
-                  setMemberCode(event.target.value)
-                  setSearchResult(null)
-                  setMessage('')
-                  setError('')
-                }}
-                placeholder="Enter Member ID (e.g. MEM-XXXXXXXXXX)"
-                className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:focus:ring-blue-900"
-              />
-            </div>
-
-            <button
-              type="submit"
-              disabled={searching || adding}
-              className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {searching ? (
-                <LoaderCircle className="h-4 w-4 animate-spin" />
-              ) : (
-                <Search className="h-4 w-4" />
-              )}
-              {searching ? 'Searching...' : 'Search'}
-            </button>
-          </form>
-
-          {/* Confirm the user before adding them. */}
-          {searchResult && (
-            <div className="mt-4 flex flex-col gap-3 rounded-lg border border-blue-200 bg-blue-50/60 p-4 dark:border-blue-900 dark:bg-blue-950/30 sm:flex-row sm:items-center sm:justify-between">
-              <div className="flex items-center gap-3">
-                <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">
-                  {getInitials(searchResult.full_name)}
-                </div>
-
-                <div>
-                  <p className="font-medium text-slate-800 dark:text-white">
-                    {searchResult.full_name || 'Name not provided'}
-                  </p>
-
-                  <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                    {searchResult.member_code}
-                  </p>
-                </div>
-              </div>
-
-              <button
-                type="button"
-                onClick={handleAddMember}
-                disabled={adding}
-                className="inline-flex items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
-              >
-                {adding ? (
-                  <LoaderCircle className="h-4 w-4 animate-spin" />
-                ) : (
-                  <UserPlus className="h-4 w-4" />
-                )}
-                {adding ? 'Adding...' : 'Add Member'}
-              </button>
-            </div>
-          )}
-        </section>
-      )}
-
-      {/* Success and error messages. */}
+      {/* Success and error messages */}
       {message && (
         <div className="flex items-start gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-400">
           <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
@@ -543,7 +566,7 @@ function Teams() {
         </div>
       )}
 
-      {/* Summary cards. */}
+      {/* Summary cards */}
       <section className="grid grid-cols-1 gap-4 sm:grid-cols-2">
         <div className="rounded-xl border border-slate-200 bg-white p-5 dark:border-slate-800 dark:bg-slate-900">
           <div className="flex items-center justify-between">
@@ -588,7 +611,7 @@ function Teams() {
         </div>
       </section>
 
-      {/* Workspace member directory. */}
+      {/* Workspace member directory */}
       <section className="overflow-hidden rounded-xl border border-slate-200 bg-white dark:border-slate-800 dark:bg-slate-900">
         <div className="border-b border-slate-200 p-5 dark:border-slate-800">
           <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
@@ -598,7 +621,8 @@ function Teams() {
               </h2>
 
               <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                Showing {filteredMembers.length} of {members.length} members
+                Showing {filteredMembers.length} of {members.length}{' '}
+                members
               </p>
             </div>
 
@@ -699,25 +723,29 @@ function Teams() {
                       Joined {formatDate(member.joined_at)}
                     </span>
 
-                    {/* Only owners see Remove for regular members. */}
-                    {isOwner && member.role === 'member' && (
-                      <button
-                        type="button"
-                        onClick={() => handleRemoveMember(member)}
-                        disabled={removingUserId === member.user_id}
-                        className="inline-flex items-center gap-2 rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
-                      >
-                        {removingUserId === member.user_id ? (
-                          <LoaderCircle className="h-4 w-4 animate-spin" />
-                        ) : (
-                          <UserMinus className="h-4 w-4" />
-                        )}
+                    {canManageMembers &&
+                      member.role === 'member' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            handleRemoveMember(member)
+                          }
+                          disabled={
+                            removingUserId === member.user_id
+                          }
+                          className="inline-flex items-center gap-2 rounded-lg border border-red-200 px-3 py-2 text-xs font-medium text-red-600 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
+                        >
+                          {removingUserId === member.user_id ? (
+                            <LoaderCircle className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <UserMinus className="h-4 w-4" />
+                          )}
 
-                        {removingUserId === member.user_id
-                          ? 'Removing...'
-                          : 'Remove'}
-                      </button>
-                    )}
+                          {removingUserId === member.user_id
+                            ? 'Removing...'
+                            : 'Remove'}
+                        </button>
+                      )}
                   </div>
                 </div>
               )
@@ -725,6 +753,256 @@ function Teams() {
           </div>
         )}
       </section>
+
+      {/* Add Member Modal */}
+      {showAddMemberModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-sm"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) {
+              closeAddMemberModal()
+            }
+          }}
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-slate-200 bg-white shadow-xl dark:border-slate-800 dark:bg-slate-900">
+            {/* Modal header */}
+            <div className="flex items-center justify-between border-b border-slate-200 px-5 py-4 dark:border-slate-800">
+              <div className="flex items-center gap-3">
+                <div className="rounded-lg bg-blue-100 p-2 text-blue-700 dark:bg-blue-900/40 dark:text-blue-300">
+                  <UserPlus className="h-5 w-5" />
+                </div>
+
+                <div>
+                  <h2 className="font-semibold text-slate-800 dark:text-white">
+                    Add Member
+                  </h2>
+
+                  <p className="text-sm text-slate-500 dark:text-slate-400">
+                    Add a user to this workspace
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={closeAddMemberModal}
+                disabled={adding || searching}
+                className="rounded-lg p-2 text-slate-400 transition-colors hover:bg-slate-100 hover:text-slate-700 disabled:cursor-not-allowed disabled:opacity-50 dark:hover:bg-slate-800 dark:hover:text-white"
+                aria-label="Close add member dialog"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+
+            {/* Modal body */}
+            <div className="p-5">
+              {!canManageMembers ? (
+                <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-700 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-300">
+                  <div className="flex items-start gap-3">
+                    <AlertCircle className="mt-0.5 h-5 w-5 shrink-0" />
+
+                    <div>
+                      <p className="font-medium">
+                        Admin or owner permission required
+                      </p>
+
+                      <p className="mt-1">
+                        Only workspace owners and admins can add members.
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
+                  {/* Search type selector */}
+                  <div className="mb-5">
+                    <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
+                      Search by
+                    </label>
+
+                    <div className="grid grid-cols-2 rounded-lg border border-slate-300 bg-slate-100 p-1 dark:border-slate-700 dark:bg-slate-950">
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSearchTypeChange('memberId')
+                        }
+                        disabled={searching || adding}
+                        className={`inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                          searchType === 'memberId'
+                            ? 'bg-white text-blue-700 shadow-sm dark:bg-slate-800 dark:text-blue-300'
+                            : 'text-slate-600 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        <UserRound className="h-4 w-4" />
+                        Member ID
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          handleSearchTypeChange('email')
+                        }
+                        disabled={searching || adding}
+                        className={`inline-flex items-center justify-center gap-2 rounded-md px-3 py-2 text-sm font-medium transition-colors ${
+                          searchType === 'email'
+                            ? 'bg-white text-blue-700 shadow-sm dark:bg-slate-800 dark:text-blue-300'
+                            : 'text-slate-600 hover:text-slate-800 dark:text-slate-400 dark:hover:text-slate-200'
+                        }`}
+                      >
+                        <Mail className="h-4 w-4" />
+                        Email
+                      </button>
+                    </div>
+                  </div>
+
+                  <form
+                    onSubmit={handleSearch}
+                    className="space-y-4"
+                  >
+                    {searchType === 'memberId' ? (
+                      <div>
+                        <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
+                          Member ID
+                        </label>
+
+                        <div className="relative">
+                          <UserRound className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+
+                          <input
+                            type="text"
+                            value={memberCode}
+                            onChange={(event) => {
+                              setMemberCode(event.target.value)
+                              setSearchResult(null)
+                              setMessage('')
+                              setError('')
+                            }}
+                            placeholder="Enter Member ID"
+                            autoFocus
+                            className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-800 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:focus:ring-blue-900"
+                          />
+                        </div>
+                      </div>
+                    ) : (
+                      <div>
+                        <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
+                          Email address
+                        </label>
+
+                        <div className="relative">
+                          <Mail className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+
+                          <input
+                            type="email"
+                            value={memberEmail}
+                            onChange={(event) => {
+                              setMemberEmail(event.target.value)
+                              setSearchResult(null)
+                              setMessage('')
+                              setError('')
+                            }}
+                            placeholder="Enter email address"
+                            autoFocus
+                            className="w-full rounded-lg border border-slate-300 bg-white py-2.5 pl-10 pr-3 text-sm text-slate-800 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:focus:ring-blue-900"
+                          />
+                        </div>
+
+                        <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
+                          Enter the exact email address used to register the account.
+                        </p>
+                      </div>
+                    )}
+
+                    <button
+                      type="submit"
+                      disabled={searching || adding}
+                      className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                    >
+                      {searching ? (
+                        <LoaderCircle className="h-4 w-4 animate-spin" />
+                      ) : (
+                        <Search className="h-4 w-4" />
+                      )}
+
+                      {searching
+                        ? 'Searching...'
+                        : 'Search Member'}
+                    </button>
+                  </form>
+
+                  {/* Search message */}
+                  {message && (
+                    <div className="mt-4 flex items-start gap-2 rounded-lg bg-emerald-50 p-3 text-sm text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-400">
+                      <CheckCircle2 className="mt-0.5 h-4 w-4 shrink-0" />
+                      <p>{message}</p>
+                    </div>
+                  )}
+
+                  {/* Search error */}
+                  {error && (
+                    <div className="mt-4 flex items-start gap-2 rounded-lg bg-red-50 p-3 text-sm text-red-700 dark:bg-red-950/30 dark:text-red-400">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <p>{error}</p>
+                    </div>
+                  )}
+
+                  {/* Search result */}
+                  {searchResult && (
+                    <div className="mt-4 rounded-xl border border-blue-200 bg-blue-50/60 p-4 dark:border-blue-900 dark:bg-blue-950/30">
+                      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+                        <div className="flex min-w-0 items-center gap-3">
+                          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-blue-600 text-sm font-semibold text-white">
+                            {getInitials(
+                              searchResult.full_name
+                            )}
+                          </div>
+
+                          <div className="min-w-0">
+                            <p className="truncate font-medium text-slate-800 dark:text-white">
+                              {searchResult.full_name ||
+                                'Name not provided'}
+                            </p>
+
+                            {searchResult.email && (
+                              <p className="mt-1 flex items-center gap-1.5 truncate text-sm text-slate-500 dark:text-slate-400">
+                                <Mail className="h-3.5 w-3.5 shrink-0" />
+                                {searchResult.email}
+                              </p>
+                            )}
+
+                            {searchResult.member_code && (
+                              <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                                {searchResult.member_code}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={handleAddMember}
+                          disabled={adding}
+                          className="inline-flex shrink-0 items-center justify-center gap-2 rounded-lg bg-emerald-600 px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+                        >
+                          {adding ? (
+                            <LoaderCircle className="h-4 w-4 animate-spin" />
+                          ) : (
+                            <UserPlus className="h-4 w-4" />
+                          )}
+
+                          {adding
+                            ? 'Adding...'
+                            : 'Add Member'}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }

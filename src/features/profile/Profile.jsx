@@ -1,10 +1,17 @@
 import { useEffect, useState } from 'react'
-import { Copy, Check, UserRound, Save, LoaderCircle } from 'lucide-react'
-
+import {
+  Copy,
+  Check,
+  UserRound,
+  Save,
+  LoaderCircle,
+  LockKeyhole,
+  Eye,
+  EyeOff,
+} from 'lucide-react'
 import { supabase } from '../../lib/supabaseClient'
 
 function Profile() {
-  // Store the signed-in user's profile information.
   const [profile, setProfile] = useState({
     id: '',
     full_name: '',
@@ -12,342 +19,597 @@ function Profile() {
     email: '',
   })
 
-  // Track loading, saving, and feedback messages.
+  const [originalProfile, setOriginalProfile] = useState(profile)
+  const [editing, setEditing] = useState(false)
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
-  const [editing, setEditing] = useState(false)
   const [copied, setCopied] = useState(false)
   const [error, setError] = useState('')
   const [success, setSuccess] = useState('')
 
-  // Load the signed-in user's Auth details and profile from Supabase.
+  // Change password states
+  const [showPasswordForm, setShowPasswordForm] = useState(false)
+
+  const [passwords, setPasswords] = useState({
+    current: '',
+    newPassword: '',
+    confirm: '',
+  })
+
+  const [changingPassword, setChangingPassword] = useState(false)
+  const [passwordError, setPasswordError] = useState('')
+  const [passwordSuccess, setPasswordSuccess] = useState('')
+
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false)
+  const [showNewPassword, setShowNewPassword] = useState(false)
+  const [showConfirmPassword, setShowConfirmPassword] = useState(false)
+
   useEffect(() => {
-    async function loadProfile() {
-      setLoading(true)
-      setError('')
-
-      try {
-        // Get the currently signed-in user.
-        const {
-          data: { user },
-          error: userError,
-        } = await supabase.auth.getUser()
-
-        if (userError) throw userError
-
-        if (!user) {
-          setError('You must be logged in to view your profile.')
-          return
-        }
-
-        // Fetch the user's profile using their authenticated user ID.
-        const { data, error: profileError } = await supabase
-          .from('profiles')
-          .select('id, full_name, member_code')
-          .eq('id', user.id)
-          .single()
-
-        if (profileError) throw profileError
-
-        // Store the profile information and email in React state.
-        setProfile({
-          id: user.id,
-          full_name: data.full_name ?? '',
-          member_code: data.member_code ?? '',
-          email: user.email ?? '',
-        })
-      } catch (err) {
-        setError(err.message || 'Unable to load your profile.')
-      } finally {
-        setLoading(false)
-      }
-    }
-
     loadProfile()
   }, [])
 
-  // Copy the unique Member ID to the clipboard.
-  async function handleCopyMemberId() {
-    if (!profile.member_code) return
+  const loadProfile = async () => {
+    setLoading(true)
+    setError('')
 
     try {
-      await navigator.clipboard.writeText(profile.member_code)
-      setCopied(true)
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser()
 
-      // Reset the button label after a short delay.
-      window.setTimeout(() => setCopied(false), 2000)
-    } catch {
-      setError('Unable to copy the Member ID. Please copy it manually.')
+      if (userError) {
+        throw userError
+      }
+
+      if (!user) {
+        throw new Error('Unable to find the logged-in user.')
+      }
+
+      const { data, error: profileError } = await supabase
+        .from('profiles')
+        .select('id, full_name, member_code')
+        .eq('id', user.id)
+        .single()
+
+      if (profileError) {
+        throw profileError
+      }
+
+      const profileData = {
+        id: user.id,
+        full_name: data?.full_name || '',
+        member_code: data?.member_code || '',
+        email: user.email || '',
+      }
+
+      setProfile(profileData)
+      setOriginalProfile(profileData)
+    } catch (err) {
+      setError(err.message || 'Unable to load profile.')
+    } finally {
+      setLoading(false)
     }
   }
 
-  // Save the edited name to the current user's profile record.
-  async function handleSaveProfile(event) {
-    event.preventDefault()
+  const handleCopyMemberId = async () => {
+    if (!profile.member_code) return
+
+    await navigator.clipboard.writeText(profile.member_code)
+
+    setCopied(true)
+
+    setTimeout(() => {
+      setCopied(false)
+    }, 2000)
+  }
+
+  const handleSave = async () => {
+    setSaving(true)
     setError('')
     setSuccess('')
 
-    const updatedName = profile.full_name.trim()
-
-    if (!updatedName) {
-      setError('Full name cannot be empty.')
-      return
-    }
-
-    setSaving(true)
-
     try {
-      // Update only the signed-in user's profile.
-      // The profiles table's RLS policy must restrict updates to the owner.
       const { error: updateError } = await supabase
         .from('profiles')
         .update({
-          full_name: updatedName,
-          updated_at: new Date().toISOString(),
+          full_name: profile.full_name.trim(),
         })
         .eq('id', profile.id)
 
-      if (updateError) throw updateError
+      if (updateError) {
+        throw updateError
+      }
 
-      // Keep the displayed name in sync with the saved value.
-      setProfile((currentProfile) => ({
-        ...currentProfile,
-        full_name: updatedName,
-      }))
+      const updatedProfile = {
+        ...profile,
+        full_name: profile.full_name.trim(),
+      }
 
+      setProfile(updatedProfile)
+      setOriginalProfile(updatedProfile)
       setEditing(false)
-      setSuccess('Your profile was updated successfully.')
+      setSuccess('Profile updated successfully.')
     } catch (err) {
-      setError(err.message || 'Unable to update your profile.')
+      setError(err.message || 'Unable to update profile.')
     } finally {
       setSaving(false)
     }
   }
 
-  // Show a loading message while Supabase returns the profile.
-  if (loading) {
-    return (
-      <div className="flex min-h-64 items-center justify-center gap-3 text-slate-600 dark:text-slate-300">
-        <LoaderCircle size={22} className="animate-spin" />
-        <span>Loading your profile...</span>
-      </div>
-    )
+  const handleCancel = () => {
+    setProfile(originalProfile)
+    setEditing(false)
+    setError('')
   }
 
-  // Show an error if the profile could not be loaded.
-  if (error && !profile.id) {
+  const handlePasswordChange = (field, value) => {
+    setPasswords((prev) => ({
+      ...prev,
+      [field]: value,
+    }))
+
+    setPasswordError('')
+    setPasswordSuccess('')
+  }
+
+  const handleChangePassword = async () => {
+    setPasswordError('')
+    setPasswordSuccess('')
+
+    const { current, newPassword, confirm } = passwords
+
+    if (!current) {
+      setPasswordError('Please enter your current password.')
+      return
+    }
+
+    if (!newPassword) {
+      setPasswordError('Please enter a new password.')
+      return
+    }
+
+    if (newPassword.length < 6) {
+      setPasswordError('New password must be at least 6 characters.')
+      return
+    }
+
+    if (newPassword !== confirm) {
+      setPasswordError('New password and confirm password do not match.')
+      return
+    }
+
+    if (current === newPassword) {
+      setPasswordError(
+        'New password must be different from your current password.'
+      )
+      return
+    }
+
+    setChangingPassword(true)
+
+    try {
+      const {
+        data: { user },
+        error: userError,
+      } = await supabase.auth.getUser()
+
+      if (userError) {
+        throw userError
+      }
+
+      if (!user?.email) {
+        throw new Error('Unable to find your account email.')
+      }
+
+      // Verify current password
+      const { error: signInError } =
+        await supabase.auth.signInWithPassword({
+          email: user.email,
+          password: current,
+        })
+
+      if (signInError) {
+        throw new Error('Current password is incorrect.')
+      }
+
+      // Update password
+      const { error: updatePasswordError } =
+        await supabase.auth.updateUser({
+          password: newPassword,
+        })
+
+      if (updatePasswordError) {
+        throw updatePasswordError
+      }
+
+      setPasswords({
+        current: '',
+        newPassword: '',
+        confirm: '',
+      })
+
+      setPasswordSuccess('Password changed successfully.')
+    } catch (err) {
+      setPasswordError(
+        err.message || 'Unable to change your password.'
+      )
+    } finally {
+      setChangingPassword(false)
+    }
+  }
+
+  const handleCancelPasswordChange = () => {
+    setPasswords({
+      current: '',
+      newPassword: '',
+      confirm: '',
+    })
+
+    setPasswordError('')
+    setPasswordSuccess('')
+
+    setShowCurrentPassword(false)
+    setShowNewPassword(false)
+    setShowConfirmPassword(false)
+
+    setShowPasswordForm(false)
+  }
+
+  if (loading) {
     return (
-      <div
-        role="alert"
-        className="rounded-xl border border-red-200 bg-white p-5 text-red-600 dark:border-red-900 dark:bg-slate-900 dark:text-red-300"
-      >
-        {error}
+      <div className="flex min-h-[400px] items-center justify-center">
+        <LoaderCircle className="h-7 w-7 animate-spin text-slate-500" />
       </div>
     )
   }
 
   return (
-    <div className="mx-auto max-w-3xl space-y-6">
-      {/* Page heading */}
+    <div className="mx-auto max-w-4xl space-y-6">
+      {/* Page Header */}
       <div>
-        <h1 className="text-2xl font-bold text-slate-800 dark:text-white">
+        <h1 className="text-2xl font-semibold text-slate-900 dark:text-white">
           My Profile
         </h1>
 
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          View and manage your account information.
+          Manage your personal information and account settings.
         </p>
       </div>
 
-      {/* Profile summary card */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-900 sm:p-8">
+      {/* Profile Summary */}
+      <div className="rounded-xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-800 dark:bg-slate-900">
         <div className="flex items-center gap-4">
-          {/* Profile avatar */}
-          <div className="flex h-16 w-16 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-700 dark:bg-blue-900 dark:text-blue-200">
-            <UserRound size={30} />
+          <div className="flex h-16 w-16 items-center justify-center rounded-full bg-slate-100 dark:bg-slate-800">
+            <UserRound className="h-8 w-8 text-slate-500 dark:text-slate-400" />
           </div>
 
-          <div className="min-w-0">
-            <h2 className="break-words text-xl font-semibold text-slate-800 dark:text-white">
-              {profile.full_name || 'Your Name'}
+          <div>
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">
+              {profile.full_name || 'User'}
             </h2>
 
-            <p className="break-all text-sm text-slate-500 dark:text-slate-400">
+            <p className="text-sm text-slate-500 dark:text-slate-400">
               {profile.email}
             </p>
           </div>
         </div>
-      </section>
+      </div>
 
-      {/* Profile information and edit form */}
-      <section className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm dark:border-slate-700 dark:bg-slate-900 sm:p-8">
-        <div className="mb-6 flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-lg font-semibold text-slate-800 dark:text-white">
+      {/* Error / Success */}
+      {error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400">
+          {error}
+        </div>
+      )}
+
+      {success && (
+        <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-600 dark:border-green-900/50 dark:bg-green-950/30 dark:text-green-400">
+          {success}
+        </div>
+      )}
+
+      {/* Personal Information */}
+      <div className="rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="border-b border-slate-200 px-6 py-4 dark:border-slate-800">
+          <h2 className="font-semibold text-slate-900 dark:text-white">
             Personal Information
           </h2>
 
-          {!editing && (
-            <button
-              type="button"
-              onClick={() => {
-                setError('')
-                setSuccess('')
-                setEditing(true)
-              }}
-              className="rounded-lg border border-slate-200 px-4 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-            >
-              Edit Profile
-            </button>
-          )}
+          <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+            Update your basic profile information.
+          </p>
         </div>
 
-        {/* Display feedback messages */}
-        {error && (
-          <p
-            role="alert"
-            className="mb-4 rounded-lg bg-red-50 p-3 text-sm text-red-600 dark:bg-red-950 dark:text-red-300"
-          >
-            {error}
-          </p>
-        )}
-
-        {success && (
-          <p
-            role="status"
-            className="mb-4 rounded-lg bg-green-50 p-3 text-sm text-green-700 dark:bg-green-950 dark:text-green-300"
-          >
-            {success}
-          </p>
-        )}
-
-        <form onSubmit={handleSaveProfile} className="space-y-5">
-          {/* Full name can be edited */}
+        <div className="space-y-5 p-6">
+          {/* Full Name */}
           <div>
-            <label
-              htmlFor="full_name"
-              className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200"
-            >
+            <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">
               Full Name
             </label>
 
             <input
-              id="full_name"
               type="text"
               value={profile.full_name}
-              onChange={(event) =>
-                setProfile((currentProfile) => ({
-                  ...currentProfile,
-                  full_name: event.target.value,
+              disabled={!editing}
+              onChange={(e) =>
+                setProfile((prev) => ({
+                  ...prev,
+                  full_name: e.target.value,
                 }))
               }
-              disabled={!editing || saving}
-              maxLength={100}
-              required
-              className="w-full rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 disabled:bg-slate-50 disabled:text-slate-500 dark:border-slate-700 dark:bg-slate-900 dark:text-white dark:disabled:bg-slate-800 dark:disabled:text-slate-400"
+              className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-900 outline-none transition focus:border-slate-500 disabled:cursor-not-allowed disabled:bg-slate-100 dark:border-slate-700 dark:bg-slate-950 dark:text-white dark:disabled:bg-slate-800"
             />
           </div>
 
-          {/* Email is displayed but cannot be edited here */}
+          {/* Email */}
           <div>
-            <label
-              htmlFor="email"
-              className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200"
-            >
-              Email Address
+            <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">
+              Email
             </label>
 
             <input
-              id="email"
               type="email"
               value={profile.email}
               disabled
-              className="w-full rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
+              className="w-full cursor-not-allowed rounded-lg border border-slate-300 bg-slate-100 px-3 py-2.5 text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
             />
-
-            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-              Your email address is managed by your authentication account.
-            </p>
           </div>
 
-          {/* Unique Member ID with a copy button */}
+          {/* Member ID */}
           <div>
-            <label
-              htmlFor="member_code"
-              className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200"
-            >
+            <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">
               Member ID
             </label>
 
-            <div className="flex flex-wrap gap-2">
+            <div className="flex gap-2">
               <input
-                id="member_code"
                 type="text"
                 value={profile.member_code}
-                readOnly
-                className="min-w-0 flex-1 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 font-mono text-sm text-slate-700 outline-none dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                disabled
+                className="flex-1 cursor-not-allowed rounded-lg border border-slate-300 bg-slate-100 px-3 py-2.5 text-sm text-slate-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-400"
               />
 
               <button
                 type="button"
                 onClick={handleCopyMemberId}
-                disabled={!profile.member_code}
-                className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-3 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
+                className="flex items-center gap-2 rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
-                {copied ? <Check size={17} /> : <Copy size={17} />}
-                {copied ? 'Copied!' : 'Copy ID'}
+                {copied ? (
+                  <>
+                    <Check className="h-4 w-4" />
+                    Copied
+                  </>
+                ) : (
+                  <>
+                    <Copy className="h-4 w-4" />
+                    Copy
+                  </>
+                )}
               </button>
             </div>
+          </div>
 
-            <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
-              Share this ID with workspace members who need to find your account.
-              It identifies your account but does not grant access by itself.
+          {/* Profile Buttons */}
+          <div className="flex justify-end gap-3 pt-2">
+            {editing ? (
+              <>
+                <button
+                  type="button"
+                  onClick={handleCancel}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleSave}
+                  disabled={saving}
+                  className="flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
+                >
+                  {saving ? (
+                    <LoaderCircle className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Save className="h-4 w-4" />
+                  )}
+
+                  Save Changes
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  setEditing(true)
+                  setError('')
+                  setSuccess('')
+                }}
+                className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-800 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
+              >
+                Edit Profile
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* Change Password */}
+      <div className="rounded-xl border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900">
+        <div className="flex items-center justify-between gap-4 px-6 py-5">
+          <div>
+            <h2 className="flex items-center gap-2 font-semibold text-slate-900 dark:text-white">
+              <LockKeyhole className="h-5 w-5" />
+              Change Password
+            </h2>
+
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              Update your account password.
             </p>
           </div>
 
-          {/* Show save and cancel actions only while editing */}
-          {editing && (
-            <div className="flex flex-wrap gap-3 pt-2">
-              <button
-                type="submit"
-                disabled={saving}
-                className="flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 py-3 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
-              >
-                {saving ? (
-                  <LoaderCircle size={17} className="animate-spin" />
-                ) : (
-                  <Save size={17} />
-                )}
-
-                {saving ? 'Saving...' : 'Save Changes'}
-              </button>
-
-              <button
-                type="button"
-                disabled={saving}
-                onClick={() => {
-                  // Reload the saved name when the user cancels editing.
-                  setProfile((currentProfile) => ({
-                    ...currentProfile,
-                    full_name:
-                      document.getElementById('full_name')?.defaultValue ??
-                      currentProfile.full_name,
-                  }))
-
-                  setError('')
-                  setSuccess('')
-                  setEditing(false)
-
-                  // Reloading the page will fetch the saved name again if needed.
-                  window.location.reload()
-                }}
-                className="rounded-lg border border-slate-200 px-5 py-3 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
-              >
-                Cancel
-              </button>
-            </div>
+          {!showPasswordForm && (
+            <button
+              type="button"
+              onClick={() => {
+                setShowPasswordForm(true)
+                setPasswordError('')
+                setPasswordSuccess('')
+              }}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+            >
+              Change Password
+            </button>
           )}
-        </form>
-      </section>
+        </div>
+
+        {/* Password Form - Hidden Initially */}
+        {showPasswordForm && (
+          <div className="border-t border-slate-200 p-6 dark:border-slate-800">
+            <div className="max-w-xl space-y-5">
+              {/* Password Error */}
+              {passwordError && (
+                <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-600 dark:border-red-900/50 dark:bg-red-950/30 dark:text-red-400">
+                  {passwordError}
+                </div>
+              )}
+
+              {/* Password Success */}
+              {passwordSuccess && (
+                <div className="rounded-lg border border-green-200 bg-green-50 px-4 py-3 text-sm text-green-600 dark:border-green-900/50 dark:bg-green-950/30 dark:text-green-400">
+                  {passwordSuccess}
+                </div>
+              )}
+
+              {/* Current Password */}
+              <div>
+                <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">
+                  Current Password
+                </label>
+
+                <div className="relative">
+                  <input
+                    type={showCurrentPassword ? 'text' : 'password'}
+                    value={passwords.current}
+                    onChange={(e) =>
+                      handlePasswordChange('current', e.target.value)
+                    }
+                    placeholder="Enter current password"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 pr-11 text-sm text-slate-900 outline-none transition focus:border-slate-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setShowCurrentPassword((prev) => !prev)
+                    }
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  >
+                    {showCurrentPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* New Password */}
+              <div>
+                <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">
+                  New Password
+                </label>
+
+                <div className="relative">
+                  <input
+                    type={showNewPassword ? 'text' : 'password'}
+                    value={passwords.newPassword}
+                    onChange={(e) =>
+                      handlePasswordChange(
+                        'newPassword',
+                        e.target.value
+                      )
+                    }
+                    placeholder="Enter new password"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 pr-11 text-sm text-slate-900 outline-none transition focus:border-slate-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setShowNewPassword((prev) => !prev)
+                    }
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  >
+                    {showNewPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Confirm Password */}
+              <div>
+                <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-300">
+                  Confirm New Password
+                </label>
+
+                <div className="relative">
+                  <input
+                    type={showConfirmPassword ? 'text' : 'password'}
+                    value={passwords.confirm}
+                    onChange={(e) =>
+                      handlePasswordChange('confirm', e.target.value)
+                    }
+                    placeholder="Confirm new password"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 pr-11 text-sm text-slate-900 outline-none transition focus:border-slate-500 dark:border-slate-700 dark:bg-slate-950 dark:text-white"
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setShowConfirmPassword((prev) => !prev)
+                    }
+                    className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
+                  >
+                    {showConfirmPassword ? (
+                      <EyeOff className="h-4 w-4" />
+                    ) : (
+                      <Eye className="h-4 w-4" />
+                    )}
+                  </button>
+                </div>
+              </div>
+
+              {/* Password Buttons */}
+              <div className="flex justify-end gap-3 pt-2">
+                <button
+                  type="button"
+                  onClick={handleCancelPasswordChange}
+                  className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+
+                <button
+                  type="button"
+                  onClick={handleChangePassword}
+                  disabled={changingPassword}
+                  className="flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
+                >
+                  {changingPassword && (
+                    <LoaderCircle className="h-4 w-4 animate-spin" />
+                  )}
+
+                  Change Password
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
     </div>
   )
 }

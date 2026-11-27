@@ -1,12 +1,12 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useQuery } from '@tanstack/react-query'
+import { useEffect, useRef, useState } from 'react'
 import { NavLink, useNavigate } from 'react-router-dom'
 import {
   LayoutDashboard,
   Ticket,
+  FolderKanban,
   Columns3,
   Users,
-  Activity,
-  Bell,
   MessageSquare,
   Settings,
   Building2,
@@ -21,13 +21,93 @@ import { supabase } from '../../lib/supabaseClient'
 // All navigation links displayed in the sidebar.
 const navigation = [
   { name: 'Dashboard', path: '/dashboard', icon: LayoutDashboard },
+  { name: 'Projects', path: '/projects', icon: FolderKanban },
   { name: 'Tickets', path: '/tickets', icon: Ticket },
   { name: 'Kanban Board', path: '/kanban', icon: Columns3 },
   { name: 'Comments', path: '/comments', icon: MessageSquare },
   { name: 'Teams', path: '/teams', icon: Users },
-  { name: 'Activity', path: '/activity', icon: Activity },
-  { name: 'Notifications', path: '/notifications', icon: Bell },
+
+  // Activity - temporarily disabled for this version.
+  // { name: 'Activity', path: '/activity', icon: Activity },
+
+  // Notifications - temporarily disabled for this version.
+  // { name: 'Notifications', path: '/notifications', icon: Bell },
 ]
+
+/**
+ * Loads all workspaces belonging to the currently logged-in user.
+ *
+ * This function is used by TanStack Query.
+ * The result is cached so navigating between pages does not
+ * repeatedly execute the same Supabase queries.
+ */
+async function fetchUserWorkspaces() {
+  // Get the currently logged-in user.
+  const {
+    data: userData,
+    error: userError,
+  } = await supabase.auth.getUser()
+
+  if (userError) {
+    throw userError
+  }
+
+  const user = userData?.user
+
+  if (!user) {
+    return []
+  }
+
+  // Get all workspace memberships for this user.
+  const {
+    data: memberships,
+    error: membershipError,
+  } = await supabase
+    .from('workspace_members')
+    .select('workspace_id, role, joined_at')
+    .eq('user_id', user.id)
+    .order('joined_at', { ascending: false })
+
+  if (membershipError) {
+    throw membershipError
+  }
+
+  // User does not belong to any workspace.
+  if (!memberships || memberships.length === 0) {
+    return []
+  }
+
+  // Collect workspace IDs.
+  const workspaceIds = memberships.map(
+    (membership) => membership.workspace_id
+  )
+
+  // Fetch workspace details.
+  const {
+    data: workspaceData,
+    error: workspaceError,
+  } = await supabase
+    .from('workspaces')
+    .select('id, name, description')
+    .in('id', workspaceIds)
+
+  if (workspaceError) {
+    throw workspaceError
+  }
+
+  // Match each workspace with the user's membership information.
+  const membershipByWorkspace = new Map(
+    memberships.map((membership) => [
+      membership.workspace_id,
+      membership,
+    ])
+  )
+
+  return (workspaceData || []).map((workspace) => ({
+    ...workspace,
+    role: membershipByWorkspace.get(workspace.id)?.role,
+  }))
+}
 
 function Sidebar() {
   const navigate = useNavigate()
@@ -39,132 +119,94 @@ function Sidebar() {
   // Controls the workspace dropdown.
   const [workspaceMenuOpen, setWorkspaceMenuOpen] = useState(false)
 
-  // Stores every workspace the logged-in user belongs to.
-  const [workspaces, setWorkspaces] = useState([])
-
   // Stores the currently selected workspace.
   const [currentWorkspace, setCurrentWorkspace] = useState(null)
 
-  // Indicates whether workspace data is loading.
-  const [loadingWorkspace, setLoadingWorkspace] = useState(true)
+  /**
+   * Load workspaces through TanStack Query.
+   *
+   * The query is cached for 5 minutes.
+   * Therefore, changing between pages does not repeatedly
+   * request the same workspace information from Supabase.
+   */
+  const {
+    data: workspaces = [],
+    isLoading: loadingWorkspace,
+    error: workspaceQueryError,
+    refetch: refetchWorkspaces,
+  } = useQuery({
+    queryKey: ['user-workspaces'],
+    queryFn: fetchUserWorkspaces,
+    staleTime: 5 * 60 * 1000,
+    gcTime: 30 * 60 * 1000,
+  })
 
-  // Load all workspaces belonging to the current user.
-  const loadWorkspaces = useCallback(async () => {
-    setLoadingWorkspace(true)
-
-    try {
-      // Get the currently logged-in user.
-      const {
-        data: userData,
-        error: userError,
-      } = await supabase.auth.getUser()
-
-      if (userError) throw userError
-
-      const user = userData?.user
-
-      if (!user) {
-        setWorkspaces([])
-        setCurrentWorkspace(null)
-        return
-      }
-
-      // Get all workspace memberships for this user.
-      const {
-        data: memberships,
-        error: membershipError,
-      } = await supabase
-        .from('workspace_members')
-        .select('workspace_id, role, joined_at')
-        .eq('user_id', user.id)
-        .order('joined_at', { ascending: false })
-
-      if (membershipError) throw membershipError
-
-      // Handle users who do not belong to any workspace.
-      if (!memberships || memberships.length === 0) {
-        setWorkspaces([])
-        setCurrentWorkspace(null)
-        return
-      }
-
-      // Collect the IDs of the user's workspaces.
-      const workspaceIds = memberships.map(
-        (membership) => membership.workspace_id
-      )
-
-      // Fetch the workspace details from Supabase.
-      const {
-        data: workspaceData,
-        error: workspaceError,
-      } = await supabase
-        .from('workspaces')
-        .select('id, name, description')
-        .in('id', workspaceIds)
-
-      if (workspaceError) throw workspaceError
-
-      // Attach the user's role to each workspace.
-      const membershipByWorkspace = new Map(
-        memberships.map((membership) => [
-          membership.workspace_id,
-          membership,
-        ])
-      )
-
-      const availableWorkspaces = (workspaceData || []).map(
-        (workspace) => ({
-          ...workspace,
-          role: membershipByWorkspace.get(workspace.id)?.role,
-        })
-      )
-
-      // Read the workspace selected by the user previously.
-      const savedWorkspaceId = localStorage.getItem(
-        'selectedWorkspaceId'
-      )
-
-      // Prefer the saved workspace if the user still belongs to it.
-      const selectedWorkspace =
-        availableWorkspaces.find(
-          (workspace) => workspace.id === savedWorkspaceId
-        ) || availableWorkspaces[0] || null
-
-      // Update the workspace list and selected workspace.
-      setWorkspaces(availableWorkspaces)
-      setCurrentWorkspace(selectedWorkspace)
-
-      // Keep the selected workspace ID available across page loads.
-      if (selectedWorkspace) {
-        localStorage.setItem(
-          'selectedWorkspaceId',
-          selectedWorkspace.id
-        )
-      } else {
-        localStorage.removeItem('selectedWorkspaceId')
-      }
-    } catch (error) {
-      console.error('Unable to load workspaces:', error)
-    } finally {
-      setLoadingWorkspace(false)
-    }
-  }, [])
-
-  // Load workspaces when the sidebar mounts.
-  // Reload them whenever another part of the app creates a workspace.
+  /**
+   * Select the appropriate workspace whenever the workspace
+   * list changes.
+   */
   useEffect(() => {
-    loadWorkspaces()
+    if (loadingWorkspace) {
+      return
+    }
 
-    // Listen for workspace creation or workspace-list changes.
-    window.addEventListener('workspacesUpdated', loadWorkspaces)
+    // Read the workspace selected by the user previously.
+    const savedWorkspaceId = localStorage.getItem(
+      'selectedWorkspaceId'
+    )
+
+    // Prefer the saved workspace if the user still belongs to it.
+    const selectedWorkspace =
+      workspaces.find(
+        (workspace) => workspace.id === savedWorkspaceId
+      ) ||
+      workspaces[0] ||
+      null
+
+    setCurrentWorkspace(selectedWorkspace)
+
+    // Keep the selected workspace ID available across page loads.
+    if (selectedWorkspace) {
+      localStorage.setItem(
+        'selectedWorkspaceId',
+        selectedWorkspace.id
+      )
+    } else {
+      localStorage.removeItem('selectedWorkspaceId')
+    }
+  }, [workspaces, loadingWorkspace])
+
+  /**
+   * Refresh workspace information when another part of the
+   * application creates or changes a workspace.
+   */
+  useEffect(() => {
+    function handleWorkspacesUpdated() {
+      refetchWorkspaces()
+    }
+
+    window.addEventListener(
+      'workspacesUpdated',
+      handleWorkspacesUpdated
+    )
 
     return () => {
       window.removeEventListener(
         'workspacesUpdated',
-        loadWorkspaces
+        handleWorkspacesUpdated
       )
     }
-  }, [loadWorkspaces])
+  }, [refetchWorkspaces])
+
+  // Log workspace loading errors without breaking the sidebar.
+  useEffect(() => {
+    if (workspaceQueryError) {
+      console.error(
+        'Unable to load workspaces:',
+        workspaceQueryError
+      )
+    }
+  }, [workspaceQueryError])
 
   // Close the sidebar and workspace menu when clicking outside.
   useEffect(() => {
@@ -199,7 +241,10 @@ function Sidebar() {
   function handleWorkspaceSelect(workspace) {
     setCurrentWorkspace(workspace)
 
-    localStorage.setItem('selectedWorkspaceId', workspace.id)
+    localStorage.setItem(
+      'selectedWorkspaceId',
+      workspace.id
+    )
 
     setWorkspaceMenuOpen(false)
 
@@ -221,15 +266,15 @@ function Sidebar() {
 
   return (
     <div
-      className="relative z-40 h-full w-20 shrink-0"
+      className={`relative z-40 h-full shrink-0 transition-[width] duration-200 ${
+        expanded ? 'w-64' : 'w-20'
+      }`}
       onMouseEnter={() => setExpanded(true)}
       onMouseLeave={() => setExpanded(false)}
     >
       <aside
         ref={sidebarRef}
-        className={`absolute inset-y-0 left-0 flex flex-col overflow-visible border-r border-slate-200 bg-white shadow-sm transition-[width,background-color,border-color] duration-200 dark:border-slate-700 dark:bg-slate-900 ${
-          expanded ? 'w-64 shadow-xl' : 'w-20'
-        }`}
+        className="flex h-full w-full flex-col overflow-visible border-r border-slate-200 bg-white shadow-sm transition-colors dark:border-slate-700 dark:bg-slate-900"
       >
         {/* Application logo */}
         <div className="flex h-16 shrink-0 items-center gap-3 overflow-hidden border-b border-slate-200 px-5 dark:border-slate-700">

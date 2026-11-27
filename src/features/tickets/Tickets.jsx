@@ -1,4 +1,13 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
+import {
+  useSearchParams,
+} from 'react-router-dom'
 import {
   Ticket,
   Plus,
@@ -10,7 +19,6 @@ import {
   RefreshCw,
   UserRound,
   ChevronDown,
-  SlidersHorizontal,
   Search,
   Check,
 } from 'lucide-react'
@@ -28,7 +36,159 @@ const STATUSES = [
 
 const TASK_TYPES = ['Frontend', 'Backend']
 
+const MAX_VISIBLE_EMPLOYEES = 8
+
+/*
+ * REUSABLE TABLE FILTER DROPDOWN
+ *
+ * Used for:
+ * Task Type
+ * Priority
+ * Status
+ *
+ * This keeps the same visual style as the
+ * Assign To employee filter.
+ */
+function TableFilterDropdown({
+  label,
+  value,
+  options,
+  onChange,
+  allLabel = 'All',
+  width = 'auto',
+}) {
+  const [open, setOpen] = useState(false)
+  const dropdownRef = useRef(null)
+
+  useEffect(() => {
+    function handleOutsideClick(event) {
+      if (
+        dropdownRef.current &&
+        !dropdownRef.current.contains(
+          event.target
+        )
+      ) {
+        setOpen(false)
+      }
+    }
+
+    document.addEventListener(
+      'mousedown',
+      handleOutsideClick
+    )
+
+    return () => {
+      document.removeEventListener(
+        'mousedown',
+        handleOutsideClick
+      )
+    }
+  }, [])
+
+  const selectedOption =
+    value === 'all'
+      ? allLabel
+      : options.find(
+          (option) =>
+            option.value === value
+        )?.label || allLabel
+
+  const isActive = value !== 'all'
+
+  return (
+    <div
+      ref={dropdownRef}
+      className="relative"
+    >
+      <button
+        type="button"
+        onClick={() =>
+          setOpen((current) => !current)
+        }
+        className={`inline-flex items-center gap-1.5 rounded-md border bg-white px-2 py-1 text-[10px] font-semibold normal-case tracking-normal outline-none transition dark:bg-slate-900 ${
+          width
+        } ${
+          isActive
+            ? 'border-blue-300 text-blue-700 dark:border-blue-700 dark:text-blue-300'
+            : 'border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400'
+        }`}
+      >
+        <span className="max-w-[105px] truncate">
+          {selectedOption}
+        </span>
+
+        <ChevronDown
+          className={`h-3 w-3 shrink-0 transition-transform ${
+            open ? 'rotate-180' : ''
+          }`}
+        />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 top-full z-40 mt-2 w-48 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900">
+          <div className="max-h-64 overflow-y-auto p-1">
+            <button
+              type="button"
+              onClick={() => {
+                onChange('all')
+                setOpen(false)
+              }}
+              className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-xs transition hover:bg-slate-50 dark:hover:bg-slate-800 ${
+                value === 'all'
+                  ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                  : 'text-slate-700 dark:text-slate-200'
+              }`}
+            >
+              <span>{allLabel}</span>
+
+              {value === 'all' && (
+                <Check className="h-3.5 w-3.5" />
+              )}
+            </button>
+
+            <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+
+            {options.map((option) => {
+              const selected =
+                value === option.value
+
+              return (
+                <button
+                  key={option.value}
+                  type="button"
+                  onClick={() => {
+                    onChange(
+                      option.value
+                    )
+                    setOpen(false)
+                  }}
+                  className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-xs transition hover:bg-slate-50 dark:hover:bg-slate-800 ${
+                    selected
+                      ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                      : 'text-slate-700 dark:text-slate-200'
+                  }`}
+                >
+                  <span>
+                    {option.label}
+                  </span>
+
+                  {selected && (
+                    <Check className="h-3.5 w-3.5 shrink-0" />
+                  )}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
 function Tickets() {
+  const [searchParams, setSearchParams] =
+    useSearchParams()
+
   const [workspace, setWorkspace] = useState(null)
   const [projects, setProjects] = useState([])
   const [members, setMembers] = useState([])
@@ -40,26 +200,56 @@ function Tickets() {
   const [refreshing, setRefreshing] = useState(false)
   const [saving, setSaving] = useState(false)
   const [creatingProject, setCreatingProject] = useState(false)
-  const [updatingTicket, setUpdatingTicket] = useState(null)
-
-  const [modalOpen, setModalOpen] = useState(false)
-  const [projectModalOpen, setProjectModalOpen] = useState(false)
-
-  const [editingTicket, setEditingTicket] = useState(null)
-  const [selectedProject, setSelectedProject] = useState(null)
-
-  const [projectDropdownOpen, setProjectDropdownOpen] = useState(false)
-  const [filtersOpen, setFiltersOpen] = useState(false)
-
-  const [expandedDescriptionId, setExpandedDescriptionId] =
+  const [updatingTicket, setUpdatingTicket] =
     useState(null)
 
+  const [modalOpen, setModalOpen] = useState(false)
+  const [projectModalOpen, setProjectModalOpen] =
+    useState(false)
+
+  const [editingTicket, setEditingTicket] =
+    useState(null)
+  const [selectedProject, setSelectedProject] =
+    useState(null)
+
+  const [projectDropdownOpen, setProjectDropdownOpen] =
+    useState(false)
+
+  const [assigneeFilterOpen, setAssigneeFilterOpen] =
+    useState(false)
+
+  const [
+    assigneeFilterSearch,
+    setAssigneeFilterSearch,
+  ] = useState('')
+
+  const [
+    expandedDescriptionId,
+    setExpandedDescriptionId,
+  ] = useState(null)
+
   const projectDropdownRef = useRef(null)
-  const filtersRef = useRef(null)
+  const assigneeFilterRef = useRef(null)
   const descriptionContainerRef = useRef(null)
 
-  const [assigneeSearch, setAssigneeSearch] = useState('')
-  const [showAssignees, setShowAssignees] = useState(false)
+  /*
+   * Keeps the dashboard URL project parameter
+   * available until projects have loaded.
+   */
+  const initialProjectParamRef = useRef(
+    searchParams.get('project')
+  )
+
+  /*
+   * Prevents URL filters from being applied
+   * repeatedly after we remove them from the URL.
+   */
+  const initialUrlFiltersAppliedRef = useRef(false)
+
+  const [assigneeSearch, setAssigneeSearch] =
+    useState('')
+  const [showAssignees, setShowAssignees] =
+    useState(false)
 
   const [form, setForm] = useState({
     title: '',
@@ -81,22 +271,23 @@ function Tickets() {
     priority: 'all',
     status: 'all',
     task_type: 'all',
+    due: 'all',
     sort_by: 'default',
   })
 
-  const [filterAssigneeSearch, setFilterAssigneeSearch] =
-    useState('')
-
   const [error, setError] = useState('')
   const [message, setMessage] = useState('')
-  const [projectError, setProjectError] = useState('')
+  const [projectError, setProjectError] =
+    useState('')
 
   function formatDate(value) {
     if (!value) return '—'
 
     const date = new Date(value)
 
-    if (Number.isNaN(date.getTime())) return '—'
+    if (Number.isNaN(date.getTime())) {
+      return '—'
+    }
 
     return date.toLocaleDateString('en-IN', {
       day: '2-digit',
@@ -115,28 +306,39 @@ function Tickets() {
     setError('')
 
     try {
-      const { data: userData, error: userError } =
-        await supabase.auth.getUser()
+      const {
+        data: userData,
+        error: userError,
+      } = await supabase.auth.getUser()
 
       if (userError) throw userError
 
       const user = userData.user
 
       if (!user) {
-        throw new Error('Please log in to view tickets.')
+        throw new Error(
+          'Please log in to view tickets.'
+        )
       }
 
       setCurrentUser(user)
 
-      const { data: memberships, error: membershipError } =
-        await supabase
-          .from('workspace_members')
-          .select('workspace_id, role')
-          .eq('user_id', user.id)
+      const {
+        data: memberships,
+        error: membershipError,
+      } = await supabase
+        .from('workspace_members')
+        .select('workspace_id, role')
+        .eq('user_id', user.id)
 
-      if (membershipError) throw membershipError
+      if (membershipError) {
+        throw membershipError
+      }
 
-      if (!memberships || memberships.length === 0) {
+      if (
+        !memberships ||
+        memberships.length === 0
+      ) {
         setWorkspace(null)
         setProjects([])
         setMembers([])
@@ -151,13 +353,18 @@ function Tickets() {
         'selectedWorkspaceId'
       )
 
-      let currentMembership = memberships.find(
-        (item) => item.workspace_id === workspaceId
-      )
+      let currentMembership =
+        memberships.find(
+          (item) =>
+            item.workspace_id ===
+            workspaceId
+        )
 
       if (!currentMembership) {
         currentMembership = memberships[0]
-        workspaceId = currentMembership.workspace_id
+
+        workspaceId =
+          currentMembership.workspace_id
 
         localStorage.setItem(
           'selectedWorkspaceId',
@@ -165,14 +372,18 @@ function Tickets() {
         )
       }
 
-      const { data: workspaceData, error: workspaceError } =
-        await supabase
-          .from('workspaces')
-          .select('id, name')
-          .eq('id', workspaceId)
-          .single()
+      const {
+        data: workspaceData,
+        error: workspaceError,
+      } = await supabase
+        .from('workspaces')
+        .select('id, name')
+        .eq('id', workspaceId)
+        .single()
 
-      if (workspaceError) throw workspaceError
+      if (workspaceError) {
+        throw workspaceError
+      }
 
       setWorkspace(workspaceData)
 
@@ -182,20 +393,23 @@ function Tickets() {
         )
       )
 
-      const { data: projectData, error: projectError } =
-        await supabase
-          .from('projects')
-          .select(
-            'id, name, project_key, description'
-          )
-          .eq('workspace_id', workspaceId)
-          .order('created_at', {
-            ascending: true,
-          })
+      const {
+        data: projectData,
+        error: projectError,
+      } = await supabase
+        .from('projects')
+        .select(
+          'id, name, project_key, description'
+        )
+        .eq('workspace_id', workspaceId)
+        .order('created_at', {
+          ascending: true,
+        })
 
       if (projectError) throw projectError
 
-      const loadedProjects = projectData || []
+      const loadedProjects =
+        projectData || []
 
       setProjects(loadedProjects)
 
@@ -205,10 +419,31 @@ function Tickets() {
             previous &&
             loadedProjects.some(
               (project) =>
-                project.id === previous.id
+                project.id ===
+                previous.id
             )
           ) {
             return previous
+          }
+
+          /*
+           * If the dashboard sent a project
+           * filter, select that project first.
+           */
+          const dashboardProject =
+            initialProjectParamRef.current
+
+          if (dashboardProject) {
+            const matchingProject =
+              loadedProjects.find(
+                (project) =>
+                  project.id ===
+                  dashboardProject
+              )
+
+            if (matchingProject) {
+              return matchingProject
+            }
           }
 
           return loadedProjects[0]
@@ -227,9 +462,9 @@ function Tickets() {
 
       if (membersError) throw membersError
 
-      const userIds = (membershipData || []).map(
-        (item) => item.user_id
-      )
+      const userIds = (
+        membershipData || []
+      ).map((item) => item.user_id)
 
       let profileMap = new Map()
 
@@ -242,13 +477,17 @@ function Tickets() {
           .select('id, full_name')
           .in('id', userIds)
 
-        if (profilesError) throw profilesError
+        if (profilesError) {
+          throw profilesError
+        }
 
         profileMap = new Map(
-          (profiles || []).map((profile) => [
-            profile.id,
-            profile,
-          ])
+          (profiles || []).map(
+            (profile) => [
+              profile.id,
+              profile,
+            ]
+          )
         )
       }
 
@@ -257,36 +496,42 @@ function Tickets() {
       ).map((member) => ({
         ...member,
         full_name:
-          profileMap.get(member.user_id)
-            ?.full_name || 'Unnamed member',
+          profileMap.get(
+            member.user_id
+          )?.full_name ||
+          'Unnamed member',
       }))
 
       setMembers(memberList)
 
-      const projectIds = loadedProjects.map(
-        (project) => project.id
-      )
+      const projectIds =
+        loadedProjects.map(
+          (project) => project.id
+        )
 
       if (projectIds.length === 0) {
         setTickets([])
         return
       }
 
-      const { data: ticketData, error: ticketError } =
-        await supabase
-          .from('tickets')
-          .select('*')
-          .in('project_id', projectIds)
-          .order('ticket_number', {
-            ascending: true,
-          })
+      const {
+        data: ticketData,
+        error: ticketError,
+      } = await supabase
+        .from('tickets')
+        .select('*')
+        .in('project_id', projectIds)
+        .order('ticket_number', {
+          ascending: true,
+        })
 
       if (ticketError) throw ticketError
 
       setTickets(ticketData || [])
     } catch (err) {
       setError(
-        err.message || 'Could not load tickets.'
+        err.message ||
+          'Could not load tickets.'
       )
     } finally {
       setLoading(false)
@@ -314,6 +559,117 @@ function Tickets() {
     }
   }, [])
 
+  /*
+   * APPLY DASHBOARD URL FILTERS ONCE
+   *
+   * Important:
+   * Dashboard links can still send filters through
+   * the URL.
+   *
+   * Example:
+   * /tickets?status=Completed
+   *
+   * Once those filters are applied, we remove the
+   * query parameters from the URL.
+   *
+   * Therefore:
+   * - Dashboard navigation -> filters work
+   * - Refresh /tickets -> normal tickets page
+   */
+  useEffect(() => {
+    if (initialUrlFiltersAppliedRef.current) {
+      return
+    }
+
+    const statusParam =
+      searchParams.get('status')
+
+    const dueParam =
+      searchParams.get('due')
+
+    const assignedToParam =
+      searchParams.get('assigned_to')
+
+    const priorityParam =
+      searchParams.get('priority')
+
+    const taskTypeParam =
+      searchParams.get('task_type')
+
+    const projectParam =
+      searchParams.get('project')
+
+    const hasUrlFilters =
+      statusParam ||
+      dueParam ||
+      assignedToParam ||
+      priorityParam ||
+      taskTypeParam ||
+      projectParam
+
+    if (!hasUrlFilters) {
+      initialUrlFiltersAppliedRef.current =
+        true
+
+      return
+    }
+
+    setFilters((previous) => ({
+      ...previous,
+      status: statusParam || 'all',
+      due: dueParam || 'all',
+      assigned_to:
+        assignedToParam || 'all',
+      priority:
+        priorityParam || 'all',
+      task_type:
+        taskTypeParam?.toLowerCase() ||
+        'all',
+    }))
+
+    /*
+     * Remove the query parameters after
+     * applying them.
+     *
+     * replace: true prevents an extra browser
+     * history entry.
+     */
+    setSearchParams({}, { replace: true })
+
+    initialUrlFiltersAppliedRef.current =
+      true
+  }, [
+    searchParams,
+    setSearchParams,
+  ])
+
+  /*
+   * Select dashboard project after projects
+   * have loaded.
+   */
+  useEffect(() => {
+    const projectParam =
+      initialProjectParamRef.current
+
+    if (
+      !projectParam ||
+      projects.length === 0
+    ) {
+      return
+    }
+
+    const urlProject = projects.find(
+      (project) =>
+        project.id === projectParam
+    )
+
+    if (urlProject) {
+      setSelectedProject(urlProject)
+    }
+
+    initialProjectParamRef.current = null
+  }, [projects])
+
   useEffect(() => {
     function handleOutsideClick(event) {
       if (
@@ -326,10 +682,12 @@ function Tickets() {
       }
 
       if (
-        filtersRef.current &&
-        !filtersRef.current.contains(event.target)
+        assigneeFilterRef.current &&
+        !assigneeFilterRef.current.contains(
+          event.target
+        )
       ) {
-        setFiltersOpen(false)
+        setAssigneeFilterOpen(false)
       }
 
       if (
@@ -364,8 +722,10 @@ function Tickets() {
 
     return (
       members.find(
-        (member) => member.user_id === userId
-      )?.full_name || 'Unknown member'
+        (member) =>
+          member.user_id === userId
+      )?.full_name ||
+      'Unknown member'
     )
   }
 
@@ -411,7 +771,10 @@ function Tickets() {
     setModalOpen(true)
   }
 
-  function openEditModal(ticket, project) {
+  function openEditModal(
+    ticket,
+    project
+  ) {
     if (!isAdmin) return
 
     setEditingTicket(ticket)
@@ -419,15 +782,22 @@ function Tickets() {
 
     setForm({
       title: ticket.title || '',
-      description: ticket.description || '',
-      priority: ticket.priority || 'Medium',
-      task_type: getTaskType(ticket),
-      assigned_to: ticket.assigned_to || '',
-      due_date: ticket.due_date || '',
+      description:
+        ticket.description || '',
+      priority:
+        ticket.priority || 'Medium',
+      task_type:
+        getTaskType(ticket),
+      assigned_to:
+        ticket.assigned_to || '',
+      due_date:
+        ticket.due_date || '',
     })
 
     setAssigneeSearch(
-      getMemberName(ticket.assigned_to)
+      getMemberName(
+        ticket.assigned_to
+      )
     )
 
     setError('')
@@ -445,9 +815,6 @@ function Tickets() {
     setShowAssignees(false)
   }
 
-  /*
-   * OPEN ADD PROJECT MODAL
-   */
   function openProjectModal() {
     if (!isAdmin) return
 
@@ -465,9 +832,6 @@ function Tickets() {
     setProjectModalOpen(true)
   }
 
-  /*
-   * CLOSE ADD PROJECT MODAL
-   */
   function closeProjectModal() {
     if (creatingProject) return
 
@@ -482,13 +846,9 @@ function Tickets() {
     setProjectError('')
   }
 
-  /*
-   * CREATE PROJECT
-   *
-   * Uses the same permission and validation
-   * logic as the old Projects page.
-   */
-  async function handleCreateProject(event) {
+  async function handleCreateProject(
+    event
+  ) {
     event.preventDefault()
 
     setProjectError('')
@@ -521,7 +881,9 @@ function Tickets() {
     }
 
     if (
-      !/^[A-Z0-9]{2,10}$/.test(cleanKey)
+      !/^[A-Z0-9]{2,10}$/.test(
+        cleanKey
+      )
     ) {
       setProjectError(
         'Project key must contain 2–10 uppercase letters or numbers.'
@@ -554,19 +916,19 @@ function Tickets() {
         )
       }
 
-      const workspaceId = workspace.id
+      const workspaceId =
+        workspace.id
 
-      /*
-       * Verify the user's membership and role
-       * again before inserting.
-       */
       const {
         data: membership,
         error: membershipError,
       } = await supabase
         .from('workspace_members')
         .select('role')
-        .eq('workspace_id', workspaceId)
+        .eq(
+          'workspace_id',
+          workspaceId
+        )
         .eq('user_id', user.id)
         .maybeSingle()
 
@@ -574,12 +936,9 @@ function Tickets() {
         throw membershipError
       }
 
-      /*
-       * Project creation follows the old
-       * Projects.jsx behavior:
-       * only the workspace OWNER can create.
-       */
-      if (membership.role === 'owner' || membership?.role !== 'owner') {
+      if (
+        membership?.role !== 'owner'
+      ) {
         setIsAdmin(false)
 
         throw new Error(
@@ -587,10 +946,6 @@ function Tickets() {
         )
       }
 
-      /*
-       * Verify that the selected workspace has
-       * not changed while the modal was open.
-       */
       const currentWorkspaceId =
         localStorage.getItem(
           'selectedWorkspaceId'
@@ -598,26 +953,22 @@ function Tickets() {
 
       if (
         currentWorkspaceId &&
-        currentWorkspaceId !== workspaceId
+        currentWorkspaceId !==
+          workspaceId
       ) {
         throw new Error(
           'Your selected workspace has changed. Please try again.'
         )
       }
 
-      /*
-       * Create the project.
-       *
-       * created_by is included exactly like
-       * the old Projects.jsx implementation.
-       */
       const {
         data: newProject,
         error: insertError,
       } = await supabase
         .from('projects')
         .insert({
-          workspace_id: workspaceId,
+          workspace_id:
+            workspaceId,
           name: cleanName,
           project_key: cleanKey,
           description:
@@ -633,29 +984,17 @@ function Tickets() {
         throw insertError
       }
 
-      /*
-       * Add the new project immediately to
-       * the current project list.
-       */
       setProjects((previous) => [
         ...previous,
         newProject,
       ])
 
-      /*
-       * Automatically select the newly
-       * created project.
-       */
-      setSelectedProject(newProject)
+      setSelectedProject(
+        newProject
+      )
 
-      /*
-       * Close modal.
-       */
       setProjectModalOpen(false)
 
-      /*
-       * Reset form.
-       */
       setProjectForm({
         name: '',
         project_key: '',
@@ -668,10 +1007,6 @@ function Tickets() {
         `Project "${newProject.name}" created successfully!`
       )
 
-      /*
-       * Reload everything from Supabase so
-       * Tickets.jsx is synchronized with DB.
-       */
       await loadTickets(true)
     } catch (err) {
       console.error(
@@ -683,7 +1018,9 @@ function Tickets() {
         setProjectError(
           'This project key already exists in your workspace. Choose another key.'
         )
-      } else if (err.code === '42501') {
+      } else if (
+        err.code === '42501'
+      ) {
         setProjectError(
           'You do not have permission to create a project in this workspace.'
         )
@@ -698,13 +1035,22 @@ function Tickets() {
     }
   }
 
-  async function handleSaveTicket(event) {
+  async function handleSaveTicket(
+    event
+  ) {
     event.preventDefault()
 
-    if (!isAdmin || !selectedProject) return
+    if (
+      !isAdmin ||
+      !selectedProject
+    ) {
+      return
+    }
 
     if (!form.title.trim()) {
-      setError('Please enter a ticket name.')
+      setError(
+        'Please enter a ticket name.'
+      )
       return
     }
 
@@ -713,7 +1059,8 @@ function Tickets() {
     setMessage('')
 
     try {
-      const now = new Date().toISOString()
+      const now =
+        new Date().toISOString()
 
       if (editingTicket) {
         const assignmentChanged =
@@ -723,28 +1070,37 @@ function Tickets() {
         const updateData = {
           title: form.title.trim(),
           description:
-            form.description.trim() || null,
-          priority: form.priority,
+            form.description.trim() ||
+            null,
+          priority:
+            form.priority,
           task_type:
             form.task_type.toLowerCase(),
           assigned_to:
             form.assigned_to || null,
-          assigned_at: form.assigned_to
-            ? assignmentChanged
-              ? now
-              : editingTicket.assigned_at
-            : null,
+          assigned_at:
+            form.assigned_to
+              ? assignmentChanged
+                ? now
+                : editingTicket.assigned_at
+              : null,
           due_date:
             form.due_date || null,
         }
 
-        const { error: updateError } =
-          await supabase
-            .from('tickets')
-            .update(updateData)
-            .eq('id', editingTicket.id)
+        const {
+          error: updateError,
+        } = await supabase
+          .from('tickets')
+          .update(updateData)
+          .eq(
+            'id',
+            editingTicket.id
+          )
 
-        if (updateError) throw updateError
+        if (updateError) {
+          throw updateError
+        }
 
         setMessage(
           'Ticket updated successfully.'
@@ -756,37 +1112,49 @@ function Tickets() {
         } = await supabase.rpc(
           'get_next_ticket_number',
           {
-            p_project_id: selectedProject.id,
+            p_project_id:
+              selectedProject.id,
           }
         )
 
-        if (numberError) throw numberError
+        if (numberError) {
+          throw numberError
+        }
 
-        const { error: insertError } =
-          await supabase
-            .from('tickets')
-            .insert({
-              project_id: selectedProject.id,
-              title: form.title.trim(),
-              description:
-                form.description.trim() ||
-                null,
-              ticket_number: ticketNumber,
-              priority: form.priority,
-              task_type:
-                form.task_type.toLowerCase(),
-              status: 'To Do',
-              created_by: currentUser.id,
-              assigned_to:
-                form.assigned_to || null,
-              assigned_at: form.assigned_to
+        const {
+          error: insertError,
+        } = await supabase
+          .from('tickets')
+          .insert({
+            project_id:
+              selectedProject.id,
+            title:
+              form.title.trim(),
+            description:
+              form.description.trim() ||
+              null,
+            ticket_number:
+              ticketNumber,
+            priority:
+              form.priority,
+            task_type:
+              form.task_type.toLowerCase(),
+            status: 'To Do',
+            created_by:
+              currentUser.id,
+            assigned_to:
+              form.assigned_to || null,
+            assigned_at:
+              form.assigned_to
                 ? now
                 : null,
-              due_date:
-                form.due_date || null,
-            })
+            due_date:
+              form.due_date || null,
+          })
 
-        if (insertError) throw insertError
+        if (insertError) {
+          throw insertError
+        }
 
         setMessage(
           'Ticket created successfully.'
@@ -808,11 +1176,17 @@ function Tickets() {
   }
 
   async function handleDeleteTicket() {
-    if (!isAdmin || !editingTicket) return
+    if (
+      !isAdmin ||
+      !editingTicket
+    ) {
+      return
+    }
 
-    const confirmed = window.confirm(
-      'Are you sure you want to delete this ticket? This action cannot be undone.'
-    )
+    const confirmed =
+      window.confirm(
+        'Are you sure you want to delete this ticket? This action cannot be undone.'
+      )
 
     if (!confirmed) return
 
@@ -820,16 +1194,23 @@ function Tickets() {
     setError('')
 
     try {
-      const { error: deleteError } =
-        await supabase
-          .from('tickets')
-          .delete()
-          .eq('id', editingTicket.id)
+      const {
+        error: deleteError,
+      } = await supabase
+        .from('tickets')
+        .delete()
+        .eq(
+          'id',
+          editingTicket.id
+        )
 
-      if (deleteError) throw deleteError
+      if (deleteError) {
+        throw deleteError
+      }
 
       setModalOpen(false)
       setEditingTicket(null)
+
       setMessage(
         'Ticket deleted successfully.'
       )
@@ -856,18 +1237,24 @@ function Tickets() {
     setMessage('')
 
     try {
-      const { error: updateError } =
-        await supabase
-          .from('tickets')
-          .update({ priority })
-          .eq('id', ticket.id)
+      const {
+        error: updateError,
+      } = await supabase
+        .from('tickets')
+        .update({ priority })
+        .eq('id', ticket.id)
 
-      if (updateError) throw updateError
+      if (updateError) {
+        throw updateError
+      }
 
       setTickets((previous) =>
         previous.map((item) =>
           item.id === ticket.id
-            ? { ...item, priority }
+            ? {
+                ...item,
+                priority,
+              }
             : item
         )
       )
@@ -895,16 +1282,20 @@ function Tickets() {
           ? new Date().toISOString()
           : null
 
-      const { error: updateError } =
-        await supabase
-          .from('tickets')
-          .update({
-            status,
-            completed_at: completedAt,
-          })
-          .eq('id', ticket.id)
+      const {
+        error: updateError,
+      } = await supabase
+        .from('tickets')
+        .update({
+          status,
+          completed_at:
+            completedAt,
+        })
+        .eq('id', ticket.id)
 
-      if (updateError) throw updateError
+      if (updateError) {
+        throw updateError
+      }
 
       setTickets((previous) =>
         previous.map((item) =>
@@ -960,170 +1351,319 @@ function Tickets() {
     return 'border-orange-200 bg-orange-50 text-orange-700 dark:border-orange-900 dark:bg-orange-950/40 dark:text-orange-300'
   }
 
-  const filteredAssignees = members.filter(
-    (member) =>
+  const filteredAssignees =
+    members.filter((member) =>
       member.full_name
         .toLowerCase()
         .includes(
           assigneeSearch.toLowerCase()
         )
-  )
+    )
 
-  const filteredFilterMembers =
+  const filteredEmployeeOptions =
     members.filter((member) =>
       member.full_name
         .toLowerCase()
         .includes(
-          filterAssigneeSearch.toLowerCase()
+          assigneeFilterSearch
+            .trim()
+            .toLowerCase()
         )
     )
 
-  const selectedProjectTickets = useMemo(() => {
-    if (!selectedProject) return []
-
-    let result = tickets.filter(
-      (ticket) =>
-        ticket.project_id ===
-        selectedProject.id
+  const visibleEmployeeOptions =
+    filteredEmployeeOptions.slice(
+      0,
+      MAX_VISIBLE_EMPLOYEES
     )
 
-    if (filters.assigned_to !== 'all') {
-      if (
-        filters.assigned_to ===
+  const selectedEmployeeName =
+    filters.assigned_to === 'all'
+      ? 'All employees'
+      : filters.assigned_to ===
         'unassigned'
+      ? 'Unassigned'
+      : getMemberName(
+          filters.assigned_to
+        )
+
+  const selectedProjectTickets =
+    useMemo(() => {
+      if (!selectedProject) {
+        return []
+      }
+
+      let result = tickets.filter(
+        (ticket) =>
+          ticket.project_id ===
+          selectedProject.id
+      )
+
+      if (
+        filters.assigned_to !==
+        'all'
+      ) {
+        if (
+          filters.assigned_to ===
+          'unassigned'
+        ) {
+          result = result.filter(
+            (ticket) =>
+              !ticket.assigned_to
+          )
+        } else {
+          result = result.filter(
+            (ticket) =>
+              ticket.assigned_to ===
+              filters.assigned_to
+          )
+        }
+      }
+
+      if (
+        filters.priority !==
+        'all'
       ) {
         result = result.filter(
-          (ticket) => !ticket.assigned_to
+          (ticket) =>
+            ticket.priority ===
+            filters.priority
         )
-      } else {
+      }
+
+      if (
+        filters.status !==
+        'all'
+      ) {
+        if (
+          filters.status ===
+          'open'
+        ) {
+          result = result.filter(
+            (ticket) =>
+              [
+                'To Do',
+                'In Progress',
+                'In Review',
+              ].includes(
+                ticket.status
+              )
+          )
+        } else {
+          result = result.filter(
+            (ticket) =>
+              ticket.status ===
+              filters.status
+          )
+        }
+      }
+
+      if (
+        filters.task_type !==
+        'all'
+      ) {
         result = result.filter(
           (ticket) =>
-            ticket.assigned_to ===
-            filters.assigned_to
+            getTaskType(
+              ticket
+            ).toLowerCase() ===
+            filters.task_type.toLowerCase()
         )
       }
-    }
 
-    if (filters.priority !== 'all') {
-      result = result.filter(
-        (ticket) =>
-          ticket.priority ===
-          filters.priority
-      )
-    }
+      if (
+        filters.due !==
+        'all'
+      ) {
+        const today = new Date()
 
-    if (filters.status !== 'all') {
-      result = result.filter(
-        (ticket) =>
-          ticket.status ===
-          filters.status
-      )
-    }
-
-    if (filters.task_type !== 'all') {
-      result = result.filter(
-        (ticket) =>
-          getTaskType(ticket).toLowerCase() ===
-          filters.task_type.toLowerCase()
-      )
-    }
-
-    if (filters.sort_by === 'employee') {
-      result.sort((a, b) =>
-        getMemberName(
-          a.assigned_to
-        ).localeCompare(
-          getMemberName(b.assigned_to)
+        today.setHours(
+          0,
+          0,
+          0,
+          0
         )
-      )
-    }
 
-    if (filters.sort_by === 'priority') {
-      const priorityOrder = {
-        High: 1,
-        Medium: 2,
-        Low: 3,
+        const weekEnd =
+          new Date(today)
+
+        weekEnd.setDate(
+          weekEnd.getDate() +
+            7
+        )
+
+        result = result.filter(
+          (ticket) => {
+            if (
+              !ticket.due_date ||
+              [
+                'Completed',
+                'Cancelled',
+              ].includes(
+                ticket.status
+              )
+            ) {
+              return false
+            }
+
+            const dueDate =
+              new Date(
+                ticket.due_date
+              )
+
+            dueDate.setHours(
+              0,
+              0,
+              0,
+              0
+            )
+
+            if (
+              filters.due ===
+              'overdue'
+            ) {
+              return (
+                dueDate < today
+              )
+            }
+
+            if (
+              filters.due ===
+              'week'
+            ) {
+              return (
+                dueDate >=
+                  today &&
+                dueDate <=
+                  weekEnd
+              )
+            }
+
+            return true
+          }
+        )
       }
 
-      result.sort(
-        (a, b) =>
-          priorityOrder[a.priority] -
-          priorityOrder[b.priority]
-      )
-    }
-
-    if (filters.sort_by === 'status') {
-      const statusOrder = {
-        'To Do': 1,
-        'In Progress': 2,
-        'In Review': 3,
-        Completed: 4,
-        Cancelled: 5,
+      if (
+        filters.sort_by ===
+        'employee'
+      ) {
+        result.sort((a, b) =>
+          getMemberName(
+            a.assigned_to
+          ).localeCompare(
+            getMemberName(
+              b.assigned_to
+            )
+          )
+        )
       }
 
-      result.sort(
-        (a, b) =>
-          statusOrder[a.status] -
-          statusOrder[b.status]
-      )
-    }
+      if (
+        filters.sort_by ===
+        'priority'
+      ) {
+        const priorityOrder =
+          {
+            High: 1,
+            Medium: 2,
+            Low: 3,
+          }
 
-    if (filters.sort_by === 'task_type') {
-      result.sort((a, b) =>
-        getTaskType(a).localeCompare(
-          getTaskType(b)
+        result.sort(
+          (a, b) =>
+            priorityOrder[
+              a.priority
+            ] -
+            priorityOrder[
+              b.priority
+            ]
         )
-      )
-    }
+      }
 
-    if (filters.sort_by === 'newest') {
-      result.sort(
-        (a, b) =>
-          new Date(b.created_at) -
-          new Date(a.created_at)
-      )
-    }
+      if (
+        filters.sort_by ===
+        'status'
+      ) {
+        const statusOrder =
+          {
+            'To Do': 1,
+            'In Progress': 2,
+            'In Review': 3,
+            Completed: 4,
+            Cancelled: 5,
+          }
 
-    if (filters.sort_by === 'oldest') {
-      result.sort(
-        (a, b) =>
-          new Date(a.created_at) -
-          new Date(b.created_at)
-      )
-    }
+        result.sort(
+          (a, b) =>
+            statusOrder[
+              a.status
+            ] -
+            statusOrder[
+              b.status
+            ]
+        )
+      }
 
-    return result
-  }, [
-    tickets,
-    selectedProject,
-    filters,
-    members,
-  ])
+      if (
+        filters.sort_by ===
+        'task_type'
+      ) {
+        result.sort((a, b) =>
+          getTaskType(
+            a
+          ).localeCompare(
+            getTaskType(b)
+          )
+        )
+      }
 
-  const activeFilterCount =
-    Object.values(filters).filter(
-      (value) =>
-        value !== 'all' &&
-        value !== 'default'
-    ).length
+      if (
+        filters.sort_by ===
+        'newest'
+      ) {
+        result.sort(
+          (a, b) =>
+            new Date(
+              b.created_at
+            ) -
+            new Date(
+              a.created_at
+            )
+        )
+      }
 
-  function clearFilters() {
-    setFilters({
-      assigned_to: 'all',
-      priority: 'all',
-      status: 'all',
-      task_type: 'all',
-      sort_by: 'default',
-    })
+      if (
+        filters.sort_by ===
+        'oldest'
+      ) {
+        result.sort(
+          (a, b) =>
+            new Date(
+              a.created_at
+            ) -
+            new Date(
+              b.created_at
+            )
+        )
+      }
 
-    setFilterAssigneeSearch('')
-  }
+      return result
+    }, [
+      tickets,
+      selectedProject,
+      filters,
+      members,
+    ])
 
-  function toggleDescription(ticketId) {
-    setExpandedDescriptionId((current) =>
-      current === ticketId
-        ? null
-        : ticketId
+  function toggleDescription(
+    ticketId
+  ) {
+    setExpandedDescriptionId(
+      (current) =>
+        current === ticketId
+          ? null
+          : ticketId
     )
   }
 
@@ -1173,7 +1713,6 @@ function Tickets() {
                 : ''
             }`}
           />
-
           Refresh
         </button>
       </div>
@@ -1202,14 +1741,17 @@ function Tickets() {
           </h3>
 
           <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-            Create a project first to start
-            adding tickets.
+            Create a project first
+            to start adding
+            tickets.
           </p>
 
           {isAdmin && (
             <button
               type="button"
-              onClick={openProjectModal}
+              onClick={
+                openProjectModal
+              }
               className="mt-5 inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-blue-700"
             >
               <Plus className="h-4 w-4" />
@@ -1219,12 +1761,13 @@ function Tickets() {
         </div>
       ) : (
         <>
-          {/* PROJECT SELECTOR + FILTERS */}
+          {/* PROJECT SELECTOR */}
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="flex items-center gap-3">
-              {/* PROJECT DROPDOWN */}
               <div
-                ref={projectDropdownRef}
+                ref={
+                  projectDropdownRef
+                }
                 className="relative"
               >
                 <button
@@ -1304,7 +1847,6 @@ function Tickets() {
                         }
                       )}
 
-                      {/* ADD PROJECT */}
                       {isAdmin && (
                         <div className="border-t border-slate-200 p-2 dark:border-slate-700">
                           <button
@@ -1319,364 +1861,6 @@ function Tickets() {
                           </button>
                         </div>
                       )}
-                    </div>
-                  </div>
-                )}
-              </div>
-
-              {/* FILTERS */}
-              <div
-                ref={filtersRef}
-                className="relative"
-              >
-                <button
-                  type="button"
-                  onClick={() =>
-                    setFiltersOpen(
-                      (current) =>
-                        !current
-                    )
-                  }
-                  className={`inline-flex items-center gap-2 rounded-lg border px-4 py-2.5 text-sm font-medium transition ${
-                    filtersOpen ||
-                    activeFilterCount >
-                      0
-                      ? 'border-blue-300 bg-blue-50 text-blue-700 dark:border-blue-800 dark:bg-blue-950/40 dark:text-blue-300'
-                      : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  <SlidersHorizontal className="h-4 w-4" />
-
-                  Filters
-
-                  {activeFilterCount >
-                    0 && (
-                    <span className="flex h-5 min-w-5 items-center justify-center rounded-full bg-blue-600 px-1.5 text-[11px] font-bold text-white">
-                      {
-                        activeFilterCount
-                      }
-                    </span>
-                  )}
-                </button>
-
-                {filtersOpen && (
-                  <div className="absolute left-0 top-full z-40 mt-2 w-[330px] rounded-xl border border-slate-200 bg-white p-4 shadow-2xl dark:border-slate-700 dark:bg-slate-900">
-                    <div className="mb-4 flex items-center justify-between">
-                      <h3 className="font-semibold text-slate-800 dark:text-white">
-                        Filters
-                      </h3>
-
-                      {activeFilterCount >
-                        0 && (
-                        <button
-                          type="button"
-                          onClick={
-                            clearFilters
-                          }
-                          className="text-xs font-medium text-blue-600 hover:underline dark:text-blue-400"
-                        >
-                          Clear all
-                        </button>
-                      )}
-                    </div>
-
-                    <div className="space-y-4">
-                      {/* ASSIGNED TO */}
-                      <div>
-                        <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          Assigned To
-                        </label>
-
-                        <div className="relative">
-                          <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-
-                          <input
-                            type="text"
-                            value={
-                              filterAssigneeSearch
-                            }
-                            onChange={(
-                              event
-                            ) =>
-                              setFilterAssigneeSearch(
-                                event
-                                  .target
-                                  .value
-                              )
-                            }
-                            placeholder="Search employee..."
-                            className="w-full rounded-lg border border-slate-200 bg-white py-2 pl-9 pr-3 text-sm text-slate-700 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                          />
-                        </div>
-
-                        <div className="mt-2 max-h-36 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-700">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setFilters({
-                                ...filters,
-                                assigned_to:
-                                  'all',
-                              })
-                            }
-                            className={`w-full px-3 py-2 text-left text-sm ${
-                              filters.assigned_to ===
-                              'all'
-                                ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300'
-                                : 'text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800'
-                            }`}
-                          >
-                            All employees
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() =>
-                              setFilters({
-                                ...filters,
-                                assigned_to:
-                                  'unassigned',
-                              })
-                            }
-                            className={`w-full px-3 py-2 text-left text-sm ${
-                              filters.assigned_to ===
-                              'unassigned'
-                                ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300'
-                                : 'text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800'
-                            }`}
-                          >
-                            Unassigned
-                          </button>
-
-                          {filteredFilterMembers.map(
-                            (
-                              member
-                            ) => (
-                              <button
-                                key={
-                                  member.user_id
-                                }
-                                type="button"
-                                onClick={() =>
-                                  setFilters(
-                                    {
-                                      ...filters,
-                                      assigned_to:
-                                        member.user_id,
-                                    }
-                                  )
-                                }
-                                className={`flex w-full items-center gap-2 px-3 py-2 text-left text-sm ${
-                                  filters.assigned_to ===
-                                  member.user_id
-                                    ? 'bg-blue-50 text-blue-700 dark:bg-blue-950/40 dark:text-blue-300'
-                                    : 'text-slate-700 hover:bg-slate-50 dark:text-slate-200 dark:hover:bg-slate-800'
-                                }`}
-                              >
-                                <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-slate-100 text-[10px] font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
-                                  {member.full_name
-                                    .charAt(
-                                      0
-                                    )
-                                    .toUpperCase()}
-                                </span>
-
-                                <span className="truncate">
-                                  {
-                                    member.full_name
-                                  }
-                                </span>
-                              </button>
-                            )
-                          )}
-
-                          {filteredFilterMembers.length ===
-                            0 &&
-                            filterAssigneeSearch && (
-                              <p className="px-3 py-2 text-xs text-slate-500">
-                                No employee found.
-                              </p>
-                            )}
-                        </div>
-                      </div>
-
-                      {/* PRIORITY */}
-                      <div>
-                        <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          Priority
-                        </label>
-
-                        <select
-                          value={
-                            filters.priority
-                          }
-                          onChange={(
-                            event
-                          ) =>
-                            setFilters({
-                              ...filters,
-                              priority:
-                                event
-                                  .target
-                                  .value,
-                            })
-                          }
-                          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                        >
-                          <option value="all">
-                            All priorities
-                          </option>
-
-                          {PRIORITIES.map(
-                            (
-                              priority
-                            ) => (
-                              <option
-                                key={
-                                  priority
-                                }
-                                value={
-                                  priority
-                                }
-                              >
-                                {
-                                  priority
-                                }
-                              </option>
-                            )
-                          )}
-                        </select>
-                      </div>
-
-                      {/* STATUS */}
-                      <div>
-                        <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          Status
-                        </label>
-
-                        <select
-                          value={
-                            filters.status
-                          }
-                          onChange={(
-                            event
-                          ) =>
-                            setFilters({
-                              ...filters,
-                              status:
-                                event
-                                  .target
-                                  .value,
-                            })
-                          }
-                          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                        >
-                          <option value="all">
-                            All statuses
-                          </option>
-
-                          {STATUSES.map(
-                            (status) => (
-                              <option
-                                key={status}
-                                value={status}
-                              >
-                                {status}
-                              </option>
-                            )
-                          )}
-                        </select>
-                      </div>
-
-                      {/* TASK TYPE */}
-                      <div>
-                        <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          Task Type
-                        </label>
-
-                        <select
-                          value={
-                            filters.task_type
-                          }
-                          onChange={(
-                            event
-                          ) =>
-                            setFilters({
-                              ...filters,
-                              task_type:
-                                event
-                                  .target
-                                  .value,
-                            })
-                          }
-                          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                        >
-                          <option value="all">
-                            All task types
-                          </option>
-
-                          <option value="frontend">
-                            Frontend
-                          </option>
-
-                          <option value="backend">
-                            Backend
-                          </option>
-                        </select>
-                      </div>
-
-                      {/* SORT */}
-                      <div>
-                        <label className="mb-2 block text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
-                          Sort By
-                        </label>
-
-                        <select
-                          value={
-                            filters.sort_by
-                          }
-                          onChange={(
-                            event
-                          ) =>
-                            setFilters({
-                              ...filters,
-                              sort_by:
-                                event
-                                  .target
-                                  .value,
-                            })
-                          }
-                          className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm text-slate-700 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
-                        >
-                          <option value="default">
-                            Default order
-                          </option>
-
-                          <option value="employee">
-                            Employee
-                          </option>
-
-                          <option value="priority">
-                            Priority
-                          </option>
-
-                          <option value="status">
-                            Status
-                          </option>
-
-                          <option value="task_type">
-                            Task Type
-                          </option>
-
-                          <option value="newest">
-                            Newest first
-                          </option>
-
-                          <option value="oldest">
-                            Oldest first
-                          </option>
-                        </select>
-                      </div>
                     </div>
                   </div>
                 )}
@@ -1746,20 +1930,335 @@ function Tickets() {
                           Sr. No.
                         </th>
 
+                        {/* TASK TYPE FILTER */}
                         <th className="px-4 py-3">
-                          Ticket Name
+                          <div className="flex items-center gap-2 whitespace-nowrap">
+                            <span>
+                              Ticket Name
+                            </span>
+
+                            <TableFilterDropdown
+                              value={
+                                filters.task_type
+                              }
+                              options={[
+                                {
+                                  value:
+                                    'frontend',
+                                  label:
+                                    'Frontend',
+                                },
+                                {
+                                  value:
+                                    'backend',
+                                  label:
+                                    'Backend',
+                                },
+                              ]}
+                              allLabel="All types"
+                              onChange={(
+                                value
+                              ) =>
+                                setFilters(
+                                  (
+                                    previous
+                                  ) => ({
+                                    ...previous,
+                                    task_type:
+                                      value,
+                                  })
+                                )
+                              }
+                            />
+                          </div>
                         </th>
 
                         <th className="px-4 py-3">
                           Task Details
                         </th>
 
+                        {/* PRIORITY FILTER */}
                         <th className="px-4 py-3">
-                          Priority
+                          <div className="flex items-center gap-2 whitespace-nowrap">
+                            <span>
+                              Priority
+                            </span>
+
+                            <TableFilterDropdown
+                              value={
+                                filters.priority
+                              }
+                              options={PRIORITIES.map(
+                                (
+                                  priority
+                                ) => ({
+                                  value:
+                                    priority,
+                                  label:
+                                    priority,
+                                })
+                              )}
+                              allLabel="All"
+                              onChange={(
+                                value
+                              ) =>
+                                setFilters(
+                                  (
+                                    previous
+                                  ) => ({
+                                    ...previous,
+                                    priority:
+                                      value,
+                                  })
+                                )
+                              }
+                            />
+                          </div>
                         </th>
 
+                        {/* ASSIGN TO FILTER */}
                         <th className="px-4 py-3">
-                          Assign To
+                          <div
+                            ref={
+                              assigneeFilterRef
+                            }
+                            className="relative"
+                          >
+                            <div className="flex items-center gap-2 whitespace-nowrap">
+                              <span>
+                                Assign To
+                              </span>
+
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setAssigneeFilterOpen(
+                                    (
+                                      current
+                                    ) =>
+                                      !current
+                                  )
+
+                                  setAssigneeFilterSearch(
+                                    ''
+                                  )
+                                }}
+                                className={`inline-flex max-w-[170px] items-center gap-1.5 rounded-md border bg-white px-2 py-1 text-[10px] font-semibold normal-case tracking-normal outline-none transition dark:bg-slate-900 ${
+                                  filters.assigned_to !==
+                                  'all'
+                                    ? 'border-blue-300 text-blue-700 dark:border-blue-700 dark:text-blue-300'
+                                    : 'border-slate-200 text-slate-500 dark:border-slate-700 dark:text-slate-400'
+                                }`}
+                              >
+                                <span className="max-w-[125px] truncate">
+                                  {
+                                    selectedEmployeeName
+                                  }
+                                </span>
+
+                                <ChevronDown
+                                  className={`h-3 w-3 shrink-0 transition-transform ${
+                                    assigneeFilterOpen
+                                      ? 'rotate-180'
+                                      : ''
+                                  }`}
+                                />
+                              </button>
+                            </div>
+
+                            {assigneeFilterOpen && (
+                              <div className="absolute right-0 top-full z-40 mt-2 w-64 overflow-hidden rounded-lg border border-slate-200 bg-white shadow-xl dark:border-slate-700 dark:bg-slate-900">
+                                <div className="border-b border-slate-200 p-2 dark:border-slate-700">
+                                  <div className="relative">
+                                    <Search className="pointer-events-none absolute left-2.5 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
+
+                                    <input
+                                      type="text"
+                                      value={
+                                        assigneeFilterSearch
+                                      }
+                                      onChange={(
+                                        event
+                                      ) =>
+                                        setAssigneeFilterSearch(
+                                          event
+                                            .target
+                                            .value
+                                        )
+                                      }
+                                      placeholder="Search employee..."
+                                      autoFocus
+                                      className="w-full rounded-md border border-slate-200 bg-white py-2 pl-8 pr-2 text-xs text-slate-700 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200"
+                                    />
+                                  </div>
+                                </div>
+
+                                <div className="max-h-64 overflow-y-auto p-1">
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setFilters(
+                                        (
+                                          previous
+                                        ) => ({
+                                          ...previous,
+                                          assigned_to:
+                                            'all',
+                                        })
+                                      )
+
+                                      setAssigneeFilterSearch(
+                                        ''
+                                      )
+
+                                      setAssigneeFilterOpen(
+                                        false
+                                      )
+                                    }}
+                                    className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-xs transition hover:bg-slate-50 dark:hover:bg-slate-800 ${
+                                      filters.assigned_to ===
+                                      'all'
+                                        ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                                        : 'text-slate-700 dark:text-slate-200'
+                                    }`}
+                                  >
+                                    <span>
+                                      All employees
+                                    </span>
+
+                                    {filters.assigned_to ===
+                                      'all' && (
+                                      <Check className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setFilters(
+                                        (
+                                          previous
+                                        ) => ({
+                                          ...previous,
+                                          assigned_to:
+                                            'unassigned',
+                                        })
+                                      )
+
+                                      setAssigneeFilterSearch(
+                                        ''
+                                      )
+
+                                      setAssigneeFilterOpen(
+                                        false
+                                      )
+                                    }}
+                                    className={`flex w-full items-center justify-between rounded-md px-3 py-2 text-left text-xs transition hover:bg-slate-50 dark:hover:bg-slate-800 ${
+                                      filters.assigned_to ===
+                                      'unassigned'
+                                        ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                                        : 'text-slate-700 dark:text-slate-200'
+                                    }`}
+                                  >
+                                    <span>
+                                      Unassigned
+                                    </span>
+
+                                    {filters.assigned_to ===
+                                      'unassigned' && (
+                                      <Check className="h-3.5 w-3.5" />
+                                    )}
+                                  </button>
+
+                                  <div className="my-1 border-t border-slate-100 dark:border-slate-800" />
+
+                                  {visibleEmployeeOptions.map(
+                                    (
+                                      member
+                                    ) => {
+                                      const selected =
+                                        filters.assigned_to ===
+                                        member.user_id
+
+                                      return (
+                                        <button
+                                          key={
+                                            member.user_id
+                                          }
+                                          type="button"
+                                          onClick={() => {
+                                            setFilters(
+                                              (
+                                                previous
+                                              ) => ({
+                                                ...previous,
+                                                assigned_to:
+                                                  member.user_id,
+                                              })
+                                            )
+
+                                            setAssigneeFilterSearch(
+                                              ''
+                                            )
+
+                                            setAssigneeFilterOpen(
+                                              false
+                                            )
+                                          }}
+                                          className={`flex w-full items-center justify-between gap-2 rounded-md px-3 py-2 text-left text-xs transition hover:bg-slate-50 dark:hover:bg-slate-800 ${
+                                            selected
+                                              ? 'bg-blue-50 text-blue-700 dark:bg-blue-900/30 dark:text-blue-300'
+                                              : 'text-slate-700 dark:text-slate-200'
+                                          }`}
+                                        >
+                                          <div className="flex min-w-0 items-center gap-2">
+                                            <span className="flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-blue-100 text-[10px] font-semibold text-blue-700 dark:bg-blue-900/50 dark:text-blue-300">
+                                              {member.full_name
+                                                .charAt(
+                                                  0
+                                                )
+                                                .toUpperCase()}
+                                            </span>
+
+                                            <span className="truncate">
+                                              {
+                                                member.full_name
+                                              }
+                                            </span>
+                                          </div>
+
+                                          {selected && (
+                                            <Check className="h-3.5 w-3.5 shrink-0" />
+                                          )}
+                                        </button>
+                                      )
+                                    }
+                                  )}
+
+                                  {filteredEmployeeOptions.length ===
+                                    0 && (
+                                    <p className="px-3 py-3 text-center text-xs text-slate-500 dark:text-slate-400">
+                                      No employees
+                                      found.
+                                    </p>
+                                  )}
+
+                                  {filteredEmployeeOptions.length >
+                                    MAX_VISIBLE_EMPLOYEES && (
+                                    <p className="border-t border-slate-100 px-3 py-2 text-center text-[10px] text-slate-400 dark:border-slate-800">
+                                      Showing first{' '}
+                                      {
+                                        MAX_VISIBLE_EMPLOYEES
+                                      }{' '}
+                                      matches.
+                                      Search to
+                                      find more.
+                                    </p>
+                                  )}
+                                </div>
+                              </div>
+                            )}
+                          </div>
                         </th>
 
                         <th className="px-4 py-3">
@@ -1774,8 +2273,51 @@ function Tickets() {
                           Completion Date
                         </th>
 
+                        {/* STATUS FILTER */}
                         <th className="px-4 py-3">
-                          Status
+                          <div className="flex items-center gap-2 whitespace-nowrap">
+                            <span>
+                              Status
+                            </span>
+
+                            <TableFilterDropdown
+                              value={
+                                filters.status
+                              }
+                              options={[
+                                {
+                                  value:
+                                    'open',
+                                  label:
+                                    'Open',
+                                },
+                                ...STATUSES.map(
+                                  (
+                                    status
+                                  ) => ({
+                                    value:
+                                      status,
+                                    label:
+                                      status,
+                                  })
+                                ),
+                              ]}
+                              allLabel="All"
+                              onChange={(
+                                value
+                              ) =>
+                                setFilters(
+                                  (
+                                    previous
+                                  ) => ({
+                                    ...previous,
+                                    status:
+                                      value,
+                                  })
+                                )
+                              }
+                            />
+                          </div>
                         </th>
 
                         <th className="px-4 py-3">
@@ -1810,13 +2352,11 @@ function Tickets() {
                                   : 'hover:bg-slate-50/70 dark:hover:bg-slate-800/30'
                               }`}
                             >
-                              {/* SR NO */}
                               <td className="px-4 py-4 text-slate-500 dark:text-slate-400">
                                 {index +
                                   1}
                               </td>
 
-                              {/* TICKET NAME */}
                               <td className="max-w-[220px] px-4 py-4">
                                 <div className="font-medium text-slate-800 dark:text-slate-100">
                                   {
@@ -1837,7 +2377,6 @@ function Tickets() {
                                 </div>
                               </td>
 
-                              {/* TASK DETAILS */}
                               <td
                                 ref={
                                   isDescriptionExpanded
@@ -1872,7 +2411,6 @@ function Tickets() {
                                 </p>
                               </td>
 
-                              {/* PRIORITY */}
                               <td className="px-4 py-4">
                                 <div className="relative inline-flex items-center">
                                   <select
@@ -1924,7 +2462,6 @@ function Tickets() {
                                 </div>
                               </td>
 
-                              {/* ASSIGNED TO */}
                               <td className="px-4 py-4 text-slate-600 dark:text-slate-300">
                                 <div className="flex items-center gap-2">
                                   <div className="flex h-7 w-7 items-center justify-center rounded-full bg-slate-100 text-xs font-semibold text-slate-600 dark:bg-slate-800 dark:text-slate-300">
@@ -1945,28 +2482,24 @@ function Tickets() {
                                 </div>
                               </td>
 
-                              {/* ASSIGNED DATE */}
                               <td className="whitespace-nowrap px-4 py-4 text-slate-500 dark:text-slate-400">
                                 {formatDate(
                                   ticket.assigned_at
                                 )}
                               </td>
 
-                              {/* DUE DATE */}
                               <td className="whitespace-nowrap px-4 py-4 text-slate-500 dark:text-slate-400">
                                 {formatDate(
                                   ticket.due_date
                                 )}
                               </td>
 
-                              {/* COMPLETION DATE */}
                               <td className="whitespace-nowrap px-4 py-4 text-slate-500 dark:text-slate-400">
                                 {formatDate(
                                   ticket.completed_at
                                 )}
                               </td>
 
-                              {/* STATUS */}
                               <td className="px-4 py-4">
                                 <div className="relative inline-flex items-center">
                                   <select
@@ -2015,7 +2548,6 @@ function Tickets() {
                                 </div>
                               </td>
 
-                              {/* ACTION */}
                               <td className="px-4 py-4">
                                 {isAdmin ? (
                                   <button
@@ -2054,7 +2586,6 @@ function Tickets() {
       {modalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center overflow-y-auto bg-black/50 p-4">
           <div className="my-auto w-full max-w-2xl overflow-visible rounded-2xl bg-white shadow-2xl dark:bg-slate-900">
-            {/* MODAL HEADER */}
             <div className="flex items-center justify-between border-b border-slate-200 px-6 py-5 dark:border-slate-800">
               <div>
                 <h2 className="text-xl font-semibold text-slate-800 dark:text-white">
@@ -2065,13 +2596,17 @@ function Tickets() {
 
                 <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
                   Project:{' '}
-                  {selectedProject?.name}
+                  {
+                    selectedProject?.name
+                  }
                 </p>
               </div>
 
               <button
                 type="button"
-                onClick={closeModal}
+                onClick={
+                  closeModal
+                }
                 disabled={saving}
                 className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 dark:hover:bg-slate-800"
               >
@@ -2080,7 +2615,9 @@ function Tickets() {
             </div>
 
             <form
-              onSubmit={handleSaveTicket}
+              onSubmit={
+                handleSaveTicket
+              }
               className="space-y-5 p-6"
             >
               {error && (
@@ -2090,7 +2627,6 @@ function Tickets() {
                 </div>
               )}
 
-              {/* TICKET NAME */}
               <div>
                 <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
                   Ticket Name *
@@ -2100,10 +2636,14 @@ function Tickets() {
                   type="text"
                   required
                   value={form.title}
-                  onChange={(event) =>
+                  onChange={(
+                    event
+                  ) =>
                     setForm({
                       ...form,
-                      title: event.target.value,
+                      title:
+                        event.target
+                          .value,
                     })
                   }
                   placeholder="Enter ticket name"
@@ -2111,7 +2651,6 @@ function Tickets() {
                 />
               </div>
 
-              {/* TASK DETAILS */}
               <div>
                 <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
                   Task Details
@@ -2119,12 +2658,17 @@ function Tickets() {
 
                 <textarea
                   rows={4}
-                  value={form.description}
-                  onChange={(event) =>
+                  value={
+                    form.description
+                  }
+                  onChange={(
+                    event
+                  ) =>
                     setForm({
                       ...form,
                       description:
-                        event.target.value,
+                        event.target
+                          .value,
                     })
                   }
                   placeholder="Describe the task..."
@@ -2132,7 +2676,6 @@ function Tickets() {
                 />
               </div>
 
-              {/* TASK TYPE + PRIORITY */}
               <div className="grid gap-5 sm:grid-cols-2">
                 <div>
                   <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
@@ -2140,12 +2683,17 @@ function Tickets() {
                   </label>
 
                   <select
-                    value={form.task_type}
-                    onChange={(event) =>
+                    value={
+                      form.task_type
+                    }
+                    onChange={(
+                      event
+                    ) =>
                       setForm({
                         ...form,
                         task_type:
-                          event.target.value,
+                          event.target
+                            .value,
                       })
                     }
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
@@ -2169,23 +2717,34 @@ function Tickets() {
                   </label>
 
                   <select
-                    value={form.priority}
-                    onChange={(event) =>
+                    value={
+                      form.priority
+                    }
+                    onChange={(
+                      event
+                    ) =>
                       setForm({
                         ...form,
                         priority:
-                          event.target.value,
+                          event.target
+                            .value,
                       })
                     }
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                   >
                     {PRIORITIES.map(
-                      (priority) => (
+                      (
+                        priority
+                      ) => (
                         <option
                           key={priority}
-                          value={priority}
+                          value={
+                            priority
+                          }
                         >
-                          {priority}
+                          {
+                            priority
+                          }
                         </option>
                       )
                     )}
@@ -2193,7 +2752,6 @@ function Tickets() {
                 </div>
               </div>
 
-              {/* DUE DATE */}
               <div>
                 <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
                   Due Date
@@ -2201,19 +2759,23 @@ function Tickets() {
 
                 <input
                   type="date"
-                  value={form.due_date}
-                  onChange={(event) =>
+                  value={
+                    form.due_date
+                  }
+                  onChange={(
+                    event
+                  ) =>
                     setForm({
                       ...form,
                       due_date:
-                        event.target.value,
+                        event.target
+                          .value,
                     })
                   }
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none focus:border-blue-500 dark:border-slate-700 dark:bg-slate-800 dark:text-white"
                 />
               </div>
 
-              {/* ASSIGN TO */}
               <div className="relative">
                 <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
                   Assign To
@@ -2232,9 +2794,12 @@ function Tickets() {
                         true
                       )
                     }
-                    onChange={(event) => {
+                    onChange={(
+                      event
+                    ) => {
                       setAssigneeSearch(
-                        event.target
+                        event
+                          .target
                           .value
                       )
 
@@ -2267,6 +2832,7 @@ function Tickets() {
                         setAssigneeSearch(
                           ''
                         )
+
                         setShowAssignees(
                           false
                         )
@@ -2277,7 +2843,9 @@ function Tickets() {
                     </button>
 
                     {filteredAssignees.map(
-                      (member) => (
+                      (
+                        member
+                      ) => (
                         <button
                           type="button"
                           key={
@@ -2320,7 +2888,8 @@ function Tickets() {
                     {filteredAssignees.length ===
                       0 && (
                       <p className="px-4 py-3 text-sm text-slate-500">
-                        No matching members
+                        No matching
+                        members
                         found.
                       </p>
                     )}
@@ -2329,14 +2898,15 @@ function Tickets() {
               </div>
 
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                Assigned Date is recorded
-                automatically when a member is
-                selected. Completion Date is
-                recorded when the status becomes
+                Assigned Date is
+                recorded automatically
+                when a member is
+                selected. Completion
+                Date is recorded when
+                the status becomes
                 Completed.
               </p>
 
-              {/* FOOTER */}
               <div className="flex flex-col-reverse gap-3 border-t border-slate-200 pt-5 dark:border-slate-800 sm:flex-row sm:items-center sm:justify-between">
                 <div>
                   {editingTicket && (
@@ -2345,7 +2915,9 @@ function Tickets() {
                       onClick={
                         handleDeleteTicket
                       }
-                      disabled={saving}
+                      disabled={
+                        saving
+                      }
                       className="inline-flex items-center gap-2 rounded-lg border border-red-200 px-4 py-2.5 text-sm font-medium text-red-600 transition hover:bg-red-50 disabled:opacity-60 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/30"
                     >
                       <Trash2 className="h-4 w-4" />
@@ -2360,7 +2932,9 @@ function Tickets() {
                     onClick={
                       closeModal
                     }
-                    disabled={saving}
+                    disabled={
+                      saving
+                    }
                     className="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-medium text-slate-700 transition hover:bg-slate-50 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800"
                   >
                     Cancel
@@ -2368,7 +2942,9 @@ function Tickets() {
 
                   <button
                     type="submit"
-                    disabled={saving}
+                    disabled={
+                      saving
+                    }
                     className="inline-flex items-center justify-center gap-2 rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
                   >
                     {saving && (
@@ -2390,7 +2966,6 @@ function Tickets() {
       {projectModalOpen && (
         <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/50 p-4">
           <div className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-slate-900">
-            {/* PROJECT MODAL HEADER */}
             <div className="flex items-center justify-between border-b border-slate-200 px-6 py-5 dark:border-slate-800">
               <div>
                 <h2 className="text-xl font-semibold text-slate-800 dark:text-white">
@@ -2398,7 +2973,8 @@ function Tickets() {
                 </h2>
 
                 <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                  Create a new project in{' '}
+                  Create a new
+                  project in{' '}
                   {workspace?.name ||
                     'your workspace'}
                 </p>
@@ -2409,14 +2985,15 @@ function Tickets() {
                 onClick={
                   closeProjectModal
                 }
-                disabled={creatingProject}
+                disabled={
+                  creatingProject
+                }
                 className="rounded-lg p-2 text-slate-500 transition hover:bg-slate-100 dark:hover:bg-slate-800"
               >
                 <X className="h-5 w-5" />
               </button>
             </div>
 
-            {/* PROJECT FORM */}
             <form
               onSubmit={
                 handleCreateProject
@@ -2428,12 +3005,13 @@ function Tickets() {
                   <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
 
                   <span>
-                    {projectError}
+                    {
+                      projectError
+                    }
                   </span>
                 </div>
               )}
 
-              {/* PROJECT NAME */}
               <div>
                 <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
                   Project Name *
@@ -2445,19 +3023,23 @@ function Tickets() {
                   value={
                     projectForm.name
                   }
-                  onChange={(event) =>
-                    setProjectForm({
-                      ...projectForm,
-                      name: event.target
-                        .value,
-                    })
+                  onChange={(
+                    event
+                  ) =>
+                    setProjectForm(
+                      {
+                        ...projectForm,
+                        name: event
+                          .target
+                          .value,
+                      }
+                    )
                   }
                   placeholder="Enter project name"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:ring-blue-900"
                 />
               </div>
 
-              {/* PROJECT KEY */}
               <div>
                 <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
                   Project Key *
@@ -2470,31 +3052,38 @@ function Tickets() {
                   value={
                     projectForm.project_key
                   }
-                  onChange={(event) =>
-                    setProjectForm({
-                      ...projectForm,
-                      project_key:
-                        event.target.value
-                          .toUpperCase()
-                          .replace(
-                            /[^A-Z0-9]/g,
-                            ''
-                          )
-                          .slice(0, 10),
-                    })
+                  onChange={(
+                    event
+                  ) =>
+                    setProjectForm(
+                      {
+                        ...projectForm,
+                        project_key:
+                          event.target.value
+                            .toUpperCase()
+                            .replace(
+                              /[^A-Z0-9]/g,
+                              ''
+                            )
+                            .slice(
+                              0,
+                              10
+                            ),
+                      }
+                    )
                   }
                   placeholder="Example: WEB"
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm uppercase text-slate-800 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:ring-blue-900"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm uppercase text-slate-800 outline-none focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:ring-blue-900"
                 />
 
                 <p className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">
-                  A short identifier for the
-                  project, such as WEB, CRM, or
-                  TASK.
+                  A short identifier
+                  for the project,
+                  such as WEB, CRM,
+                  or TASK.
                 </p>
               </div>
 
-              {/* PROJECT DESCRIPTION */}
               <div>
                 <label className="mb-2 block text-sm font-medium text-slate-700 dark:text-slate-200">
                   Description
@@ -2505,20 +3094,24 @@ function Tickets() {
                   value={
                     projectForm.description
                   }
-                  onChange={(event) =>
-                    setProjectForm({
-                      ...projectForm,
-                      description:
-                        event.target
-                          .value,
-                    })
+                  onChange={(
+                    event
+                  ) =>
+                    setProjectForm(
+                      {
+                        ...projectForm,
+                        description:
+                          event
+                            .target
+                            .value,
+                      }
+                    )
                   }
                   placeholder="Describe the project..."
                   className="w-full resize-y rounded-lg border border-slate-300 bg-white px-3 py-2.5 text-sm text-slate-800 outline-none transition focus:border-blue-500 focus:ring-2 focus:ring-blue-100 dark:border-slate-700 dark:bg-slate-800 dark:text-white dark:focus:ring-blue-900"
                 />
               </div>
 
-              {/* FOOTER */}
               <div className="flex justify-end gap-3 border-t border-slate-200 pt-5 dark:border-slate-800">
                 <button
                   type="button"

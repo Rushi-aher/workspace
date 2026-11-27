@@ -13,6 +13,10 @@ import Profile from '../features/profile/Profile'
 import Teams from '../features/teams/Teams'
 import Tickets from '../features/tickets/Tickets'
 import Dashboard from '../features/dashboard/Dashboard'
+import Projects from '../features/projects/Projects'
+import ProjectDetails from '../features/projects/ProjectDetails'
+import Kanban from '../features/kanban/Kanban'
+import Comments from '../features/comments/Comments'
 
 import CreateJoinWorkspace from '../features/workspaces/CreateJoinWorkspace'
 import WorkspaceRedirect from '../features/workspaces/WorkspaceRedirect'
@@ -64,16 +68,24 @@ const router = createBrowserRouter([
             element: <Dashboard />,
           },
           {
+            path: 'projects',
+            element: <Projects />,
+          },
+          {
+            path: 'projects/:projectId',
+            element: <ProjectDetails />,
+          },
+          {
             path: 'tickets',
             element: <Tickets />,
           },
           {
             path: 'kanban',
-            element: <Page title="Kanban Board" />,
+            element: <Kanban />,
           },
           {
             path: 'comments',
-            element: <Page title="Comments" />,
+            element: <Comments />,
           },
           {
             path: 'teams',
